@@ -41,7 +41,9 @@ export class StringCreationEngine {
   private store = new StringStore()
   private handSlots = new Map<number, number>() // handId -> slot (0 or 1)
   private handDisappearTimers = new Map<number, number>() // handId -> time it disappeared
-  private fingerPrevPositions = new Map<number, { x: number; y: number; now: number }>()
+  // Keyed by "${handId}:${tipId}" so every fingertip (4,8,12,16,20) has its own
+  // previous-position record for pluck detection.
+  private fingerPrevPositions = new Map<string, { x: number; y: number; now: number }>()
   private lastIndexTips = new Map<number, { x: number; y: number }>() // handId -> last valid index tip
   private pluckSuppressFrames = 0 // suppress pluck detection for N frames after a freeze
   private pendingRelease = false
@@ -308,72 +310,87 @@ export class StringCreationEngine {
     now: number,
   ): void {
     // Decrement pluck suppression counter (set after a string freezes).
-    // Check suppression *before* decrementing so N frames are actually suppressed.
     const suppressed = this.pluckSuppressFrames > 0
     if (suppressed) {
       this.pluckSuppressFrames -= 1
     }
 
-    // For each hand slot, track the index fingertip position.
-    // Use hand.indexTip (always available from the hands array) rather than the
-    // optional fingertips array, so last valid tips are recorded even when
-    // fingertips data is sparse.
-    for (const [handId, slot] of this.handSlots) {
+    // Hand IDs currently pinching — they stretch strings, they don't pluck.
+    const pinchingHandIds = new Set(hands.filter(function (h) { return h.pinch }).map(function (h) { return h.id }))
+
+    // Pluck detection runs over ALL non-pinching fingertips
+    // (thumb 4, index 8, middle 12, ring 16, pinky 20).
+    if (!suppressed) {
+      for (const f of fingertips) {
+        if (pinchingHandIds.has(f.id)) continue
+        const key = `${f.id}:${f.tip}`
+        const prev = this.fingerPrevPositions.get(key)
+        if (prev) {
+          const dx = f.x - prev.x
+          const dy = f.y - prev.y
+          const distance = Math.hypot(dx, dy)
+          const dt = Math.max(0.008, Math.min(0.05, (now - prev.now) / 1000))
+          const speedPxPerSec = distance / dt
+          this.checkPluck(f.id, f.tip, { x: f.x, y: f.y }, now, speedPxPerSec)
+        }
+        this.fingerPrevPositions.set(`${f.id}:${f.tip}`, { x: f.x, y: f.y, now })
+      }
+    } else {
+      // Still record positions while suppressed so the next frame has a prev.
+      for (const f of fingertips) {
+        if (pinchingHandIds.has(f.id)) continue
+        this.fingerPrevPositions.set(`${f.id}:${f.tip}`, { x: f.x, y: f.y, now })
+      }
+    }
+
+    // Index-tip tracking per hand slot (for hand-disappearance freeze + last valid tips).
+    for (const [handId] of this.handSlots) {
       const hand = hands.find(function (h) { return h.id === handId })
       if (!hand) continue
-
       const tip = hand.indexTip
       if (!tip) continue
-
-      // Remember the last valid index tip for this hand (used on hand loss).
       this.lastIndexTips.set(handId, { x: tip.x, y: tip.y })
-
-      const prev = this.fingerPrevPositions.get(handId)
-      if (prev && !suppressed) {
-        const dx = tip.x - prev.x
-        const dy = tip.y - prev.y
-        const distance = Math.hypot(dx, dy)
-        const dt = Math.max(0.008, Math.min(0.05, (now - prev.now) / 1000))
-        const speedPxPerSec = distance / dt
-
-        // Emit pluck if fingertip crosses a string
-        this.checkPluck(handId, slot, tip, now, speedPxPerSec)
-      }
-
-      // Store current position as previous for next frame
-      this.fingerPrevPositions.set(handId, { x: tip.x, y: tip.y, now })
     }
   }
 
   /** Check if a fingertip has crossed/plucked a string. */
   private checkPluck(
     handId: number,
-    slot: number,
+    tipId: number,
     tip: { x: number; y: number },
     now: number,
     speedPxPerSec: number,
   ): void {
     const strings = this.store.allStrings
-
-    // Do not pluck the active/stretching string — there is no fixed string yet
-    // during STRETCHING; pluck only happens in FROZEN state after a string is created.
+    const prevKey = `${handId}:${tipId}`
+    const prev = this.fingerPrevPositions.get(prevKey)
 
     for (const string of strings) {
-      // Skip if this string is on cooldown
+      // Skip if this string is on cooldown (140 ms per string).
       if (now < string.pluckCooldownUntil) continue
 
-      // Simple proximity check: distance from tip to string segment < 10px
-      const dx = string.p2.x - string.p1.x
-      const dy = string.p2.y - string.p1.y
-      // Project tip onto string segment
-      const t = ((tip.x - string.p1.x) * dx + (tip.y - string.p1.y) * dy) / (dx * dx + dy * dy + 0.001)
-      const tClamped = Math.max(0, Math.min(1, t))
-      const closestX = string.p1.x + tClamped * dx
-      const closestY = string.p1.y + tClamped * dy
-      const dist = Math.hypot(tip.x - closestX, tip.y - closestY)
+      // a) Segment intersection: (prev -> tip) crosses the string segment (p1 -> p2).
+      let crossed = false
+      if (prev) {
+        crossed = segmentsIntersect(prev, tip, string.p1, string.p2)
+      }
 
-      if (dist < 10 && speedPxPerSec > 600) {
-        // Pluck hit!
+      // b) Proximity fallback: fingertip within 18 px of the string segment and moving.
+      let near = false
+      if (!crossed) {
+        const dx = string.p2.x - string.p1.x
+        const dy = string.p2.y - string.p1.y
+        const lenSq = dx * dx + dy * dy
+        const t = ((tip.x - string.p1.x) * dx + (tip.y - string.p1.y) * dy) / (lenSq + 0.001)
+        const tClamped = Math.max(0, Math.min(1, t))
+        const closestX = string.p1.x + tClamped * dx
+        const closestY = string.p1.y + tClamped * dy
+        const dist = Math.hypot(tip.x - closestX, tip.y - closestY)
+        near = dist < 18 && speedPxPerSec > 80
+      }
+
+      if (crossed || near) {
+        // Pluck hit! Use the tip as the hit point (string wobble/impact uses it).
         const freq = string.frequency
         const noteName = string.noteName
         const volume = Math.max(0.15, Math.min(1, speedPxPerSec / 2500))
@@ -393,12 +410,38 @@ export class StringCreationEngine {
           timestamp: now,
         })
 
-        // Set cooldown
-        this.store.setCooldownUntil(string.id, now + 220)
+        // Cooldown: 140 ms per string so sweeps feel responsive.
+        this.store.setCooldownUntil(string.id, now + 140)
         break // One pluck per frame
       }
     }
   }
+}
+
+/** 2D cross product of (q-p) x (r-p). */
+function cross(
+  p: { x: number; y: number },
+  q: { x: number; y: number },
+  r: { x: number; y: number },
+): number {
+  return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+}
+
+/** True if segment (a,b) intersects segment (c,d) (proper intersection). */
+function segmentsIntersect(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number },
+  d: { x: number; y: number },
+): boolean {
+  const c1 = cross(c, d, a)
+  const c2 = cross(c, d, b)
+  const c3 = cross(a, b, c)
+  const c4 = cross(a, b, d)
+  return (
+    ((c1 > 0 && c2 < 0) || (c1 < 0 && c2 > 0)) &&
+    ((c3 > 0 && c4 < 0) || (c3 < 0 && c4 > 0))
+  )
 }
 
 /** Reset the engine to initial state. */
