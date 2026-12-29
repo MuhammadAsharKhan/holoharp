@@ -13,19 +13,30 @@
  * are composited on top. Nothing here mutates the source video.
  */
 
-// Color grade: slight desaturation, lifted contrast, darkened, cool blue shift.
-const GRADE_FILTER = 'saturate(0.55) contrast(1.3) brightness(0.82) hue-rotate(-12deg)'
+// Color grade: near-natural, bright webcam feed matching the reference clip.
+// Slight contrast lift, near-full saturation, very subtle cool tint only.
+let CAMERA_BRIGHTNESS = 1.0
 
-// Radial vignette: clear center, edges faded to near-black.
-const VIGNETTE_CENTER_RADIUS_RATIO = 0.4
-const VIGNETTE_EDGE_ALPHA = 0.5
+/** Set live camera brightness (0.7 - 1.3). Applied to the grade filter. */
+export function setCameraBrightness(value: number): void {
+  CAMERA_BRIGHTNESS = Math.max(0.7, Math.min(1.3, value))
+}
+
+/** Build the grade filter string with the current live brightness. */
+function gradeFilter(): string {
+  return `saturate(0.98) contrast(1.05) brightness(${CAMERA_BRIGHTNESS}) hue-rotate(-2deg)`
+}
+
+// Radial vignette: very subtle, edges only.
+const VIGNETTE_CENTER_RADIUS_RATIO = 0.45
+const VIGNETTE_EDGE_ALPHA = 0.12
 
 // Cool blue tint; soft-light keeps it gentle and non-crushing.
-const TINT = 'rgba(20, 52, 88, 0.10)'
+const TINT = 'rgba(20, 52, 88, 0.06)'
 
 // Film grain: small reused noise buffer stretched over the frame each frame.
 const GRAIN_SIZE = 128
-const GRAIN_ALPHA = 0.04
+const GRAIN_ALPHA = 0.02
 
 let grainCanvas: HTMLCanvasElement | null = null
 let grainContext: CanvasRenderingContext2D | null = null
@@ -90,7 +101,7 @@ export function drawCameraFrame(
   ctx.scale(-1, 1)
 
   // GPU-accelerated grade applied to the video frame itself.
-  ctx.filter = GRADE_FILTER
+  ctx.filter = gradeFilter()
   ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight)
   ctx.filter = 'none'
 

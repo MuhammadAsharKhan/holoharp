@@ -5,6 +5,7 @@ import { NOTES } from './audio/scale';
 import { getAudioEngine } from './audio/audioEngine';
 import { StringCreationEngine } from './gestures/stringCreation';
 import { Renderer } from './render/renderer';
+import { setCameraBrightness } from './render/cameraGrade';
 import { HUD } from './ui/hud';
 import { ScaleStrip } from './ui/scaleStrip';
 import { Onboarding } from './ui/onboarding';
@@ -278,6 +279,7 @@ export function startLanding(): void {
   location.hash = '#landing'
   const app = document.getElementById('app')!
   app.innerHTML = ''
+  app.setAttribute('data-view', 'landing')
   landing = new Landing(app, {
     onLaunch: () => { void startApp(false) },
     onDemoMode: () => { void startApp(true) },
@@ -298,6 +300,7 @@ export async function startApp(demo: boolean): Promise<void> {
 
   const app = document.getElementById('app')!
   app.innerHTML = APP_HTML
+  app.setAttribute('data-view', 'app')
 
   canvas = document.getElementById('main-canvas') as HTMLCanvasElement
   video = document.getElementById('webcam') as HTMLVideoElement
@@ -349,6 +352,9 @@ export async function startApp(demo: boolean): Promise<void> {
       } catch {
         // Audio not ready
       }
+    },
+    onBrightnessChange: (value) => {
+      setCameraBrightness(value)
     },
     onClear: () => {
       engine?.clearStrings()
@@ -705,6 +711,7 @@ export async function stopApp(): Promise<void> {
   // 9. Remove app DOM and remount the landing page.
   const app = document.getElementById('app')!
   app.innerHTML = ''
+  app.setAttribute('data-view', 'landing')
   hud = null
   scaleStrip = null
   controls = null

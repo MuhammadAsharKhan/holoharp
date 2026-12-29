@@ -332,7 +332,7 @@ const LANDING_HTML = `
   </div>
 </section>
 
-<section class="controls" id="controls" aria-labelledby="controls-title">
+<section class="landing-shortcuts" id="controls" aria-labelledby="controls-title">
   <div class="section-header">
     <span class="eyebrow">Keyboard & controls</span>
     <h2 id="controls-title">Controls & Shortcuts</h2>

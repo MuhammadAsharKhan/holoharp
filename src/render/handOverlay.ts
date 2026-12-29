@@ -16,32 +16,30 @@ import type { TrackedHand } from '../tracking/handTracker'
 
 const CONNECTIONS = HandLandmarker.HAND_CONNECTIONS
 
-// Per-hand colors when not pinching.
-let HAND_COLOR_PRIMARY = '#36edff' // cyan
-let HAND_COLOR_SECONDARY = '#a78bfa' // violet
-let PINCH_COLOR = '#ffbf69' // amber
+// Per-hand colors when not pinching — crisp red bones to match the reference.
+let HAND_COLOR_PRIMARY = '#ef4444' // red
+let HAND_COLOR_SECONDARY = '#ef4444' // red
+let PINCH_COLOR = '#ff3b30' // red
+
+// Joint color: bright lime-green (#22c55e) to match the reference.
+const JOINT_COLOR = '#22c55e'
 
 // Bone width (canvas px) by landmark role: wrist > mcp > pip > dip > tip.
-const BONE_WIDTH_WRIST = 7
-const BONE_WIDTH_MCP = 5.5
-const BONE_WIDTH_PIP = 4.5
-const BONE_WIDTH_DIP = 3.5
-const BONE_WIDTH_TIP = 3
-
-// Bone gradient colors: warm at the wrist end, cool at the fingertip end.
-let BONE_WARM = '#ff9d54'
-let BONE_COOL = '#22d3ee'
+const BONE_WIDTH_WRIST = 2.5
+const BONE_WIDTH_MCP = 2.2
+const BONE_WIDTH_PIP = 2.0
+const BONE_WIDTH_DIP = 1.8
+const BONE_WIDTH_TIP = 1.6
 
 // Joint radii (canvas px).
-const JOINT_RADIUS_WRIST = 4
-const JOINT_RADIUS_TIP = 4
-const JOINT_RADIUS_DEFAULT = 3
-const JOINT_GLOW_RADIUS_RATIO = 1.7
-const JOINT_GLOW_ALPHA = 0.25
+const JOINT_RADIUS_WRIST = 5
+const JOINT_RADIUS_TIP = 4.5
+const JOINT_RADIUS_DEFAULT = 4
+const JOINT_OUTLINE = '#050711' // dark outline for contrast on skin
 
 // Trail config.
-const TRAIL_LENGTH = 12
-const TRACKED_TIPS = [4, 8, 12, 16] // thumb, index, middle, ring
+const TRAIL_LENGTH = 10
+const TRACKED_TIPS = [4, 8, 12, 16, 20] // thumb, index, middle, ring, pinky
 
 interface PointLike {
   readonly x: number
@@ -141,13 +139,14 @@ export class HandOverlay {
     ctx.restore()
   }
 
-  /** Draw one tapered capsule bone from landmark `start` to landmark `end`. */
+  /** Draw one tapered bone from landmark `start` to landmark `end` — solid crisp red. */
   private drawBone(
     ctx: CanvasRenderingContext2D,
     p0: PointLike,
     p1: PointLike,
     startIndex: number,
     endIndex: number,
+    color: string,
   ): void {
     const w0 = boneWidthAt(startIndex)
     const w1 = boneWidthAt(endIndex)
@@ -160,37 +159,40 @@ export class HandOverlay {
     const nx = (-dy / len) // perpendicular
     const ny = (dx / len)
 
+    // Tapered capsule fill.
     ctx.beginPath()
     ctx.moveTo(p0.x + nx * w0, p0.y + ny * w0)
     ctx.lineTo(p1.x + nx * w1, p1.y + ny * w1)
     ctx.lineTo(p1.x - nx * w1, p1.y - ny * w1)
     ctx.lineTo(p0.x - nx * w0, p0.y - ny * w0)
     ctx.closePath()
-
-    const gradient = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y)
-    gradient.addColorStop(0, BONE_WARM)
-    gradient.addColorStop(1, BONE_COOL)
-    ctx.fillStyle = gradient
+    ctx.fillStyle = color
     ctx.fill()
+
+    // Crisp center stroke for definition.
+    ctx.beginPath()
+    ctx.moveTo(p0.x, p0.y)
+    ctx.lineTo(p1.x, p1.y)
+    ctx.strokeStyle = color
+    ctx.lineWidth = Math.max(w0, w1) * 0.55
+    ctx.stroke()
   }
 
-  /** Draw one joint: white core + colored glow ring. */
+  /** Draw one joint: lime-green filled core with dark outline for contrast on skin. */
   private drawJoint(ctx: CanvasRenderingContext2D, p: PointLike, landmarkIndex: number): void {
     const radius = jointRadius(landmarkIndex)
-    const glowRadius = radius * JOINT_GLOW_RADIUS_RATIO
 
     ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
+    // Dark outline ring for contrast.
     ctx.beginPath()
-    ctx.arc(p.x, p.y, glowRadius, 0, Math.PI * 2)
-    ctx.fillStyle = '#ffffff'
-    ctx.globalAlpha = JOINT_GLOW_ALPHA
+    ctx.arc(p.x, p.y, radius + 1, 0, Math.PI * 2)
+    ctx.fillStyle = JOINT_OUTLINE
     ctx.fill()
 
-    ctx.globalAlpha = 1
-    ctx.fillStyle = '#ffffff'
+    // Lime-green core.
     ctx.beginPath()
     ctx.arc(p.x, p.y, radius, 0, Math.PI * 2)
+    ctx.fillStyle = JOINT_COLOR
     ctx.fill()
     ctx.restore()
   }
@@ -222,23 +224,23 @@ export class HandOverlay {
         }
       }
 
-      // --- Bones (tapered capsules, warm -> cyan gradient) ---
+      // --- Bones (tapered, solid red) ---
       for (let edgeIndex = 0; edgeIndex < CONNECTIONS.length; edgeIndex += 1) {
         const edge = CONNECTIONS[edgeIndex]!
         const start = hand.mappedLandmarks[edge.start]
         const end = hand.mappedLandmarks[edge.end]
         if (start === undefined || end === undefined) continue
-        this.drawBone(ctx, start, end, edge.start, edge.end)
+        this.drawBone(ctx, start, end, edge.start, edge.end, color)
       }
 
-      // --- Joints: white core + glow ring ---
+      // --- Joints: lime-green core + dark outline ---
       for (let landmarkIndex = 0; landmarkIndex < hand.mappedLandmarks.length; landmarkIndex += 1) {
         const point = hand.mappedLandmarks[landmarkIndex]
         if (point === undefined) continue
         this.drawJoint(ctx, point, landmarkIndex)
       }
 
-      // --- Pinch feedback: amber energy arc + pulse ring ---
+      // --- Pinch feedback: white/pink energy arc between thumb(4) & index(8) tips + pulse ring ---
       if (hand.pinch.isPinching) {
         const thumb = hand.mappedLandmarks[4]
         const indexFinger = hand.mappedLandmarks[8]
@@ -249,12 +251,22 @@ export class HandOverlay {
           const dy = indexFinger.y - thumb.y
           const len = Math.hypot(dx, dy)
           if (len > 0.5) {
-            const nx = (-dy / len) * 12
-            const ny = (dx / len) * 12
+            const nx = (-dy / len) * 14
+            const ny = (dx / len) * 14
+            // White arc outer.
             ctx.save()
-            ctx.globalCompositeOperation = 'lighter'
-            ctx.strokeStyle = PINCH_COLOR
-            ctx.lineWidth = 3
+            ctx.strokeStyle = '#ffffff'
+            ctx.lineWidth = 3.5
+            ctx.globalAlpha = 0.95
+            ctx.beginPath()
+            ctx.moveTo(thumb.x, thumb.y)
+            ctx.quadraticCurveTo(mx + nx * 1.5, my + ny * 1.5, indexFinger.x, indexFinger.y)
+            ctx.stroke()
+            ctx.restore()
+            // Pink arc inner.
+            ctx.save()
+            ctx.strokeStyle = '#f472b6'
+            ctx.lineWidth = 2
             ctx.globalAlpha = 0.9
             ctx.beginPath()
             ctx.moveTo(thumb.x, thumb.y)
@@ -263,12 +275,11 @@ export class HandOverlay {
             ctx.restore()
           }
 
-          const pulse = (Math.sin(now * 0.008) + 1) / 2 // 0..1
-          const pulseRadius = 10 + pulse * 14
-          const pulseAlpha = 0.35 + pulse * 0.5
+          const pulse = (Math.sin(now * 0.01) + 1) / 2 // 0..1
+          const pulseRadius = 12 + pulse * 16
+          const pulseAlpha = 0.4 + pulse * 0.5
           ctx.save()
-          ctx.globalCompositeOperation = 'lighter'
-          ctx.strokeStyle = PINCH_COLOR
+          ctx.strokeStyle = '#ffffff'
           ctx.lineWidth = 2.5
           ctx.globalAlpha = pulseAlpha
           ctx.beginPath()
@@ -282,7 +293,7 @@ export class HandOverlay {
     ctx.restore()
   }
 
-  /** Bright-parts-only pass for the bloom layer (joint cores + pinch arc). */
+  /** Bright-parts-only pass for the bloom layer (lime-green joints + pinch arc). */
   drawBright(
     ctx: CanvasRenderingContext2D,
     hands: readonly TrackedHand[],
@@ -302,7 +313,7 @@ export class HandOverlay {
         const radius = jointRadius(landmarkIndex)
         ctx.beginPath()
         ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
-        ctx.fillStyle = '#ffffff'
+        ctx.fillStyle = JOINT_COLOR
         ctx.fill()
       }
 
@@ -316,10 +327,10 @@ export class HandOverlay {
           const dy = indexFinger.y - thumb.y
           const len = Math.hypot(dx, dy)
           if (len > 0.5) {
-            const nx = (-dy / len) * 12
-            const ny = (dx / len) * 12
-            ctx.strokeStyle = '#ffd48a'
-            ctx.lineWidth = 2.5
+            const nx = (-dy / len) * 14
+            const ny = (dx / len) * 14
+            ctx.strokeStyle = '#f472b6'
+            ctx.lineWidth = 2
             ctx.beginPath()
             ctx.moveTo(thumb.x, thumb.y)
             ctx.quadraticCurveTo(mx + nx, my + ny, indexFinger.x, indexFinger.y)
@@ -337,7 +348,5 @@ export class HandOverlay {
     HAND_COLOR_PRIMARY = primary
     HAND_COLOR_SECONDARY = secondary
     PINCH_COLOR = pinch
-    BONE_WARM = warm
-    BONE_COOL = cool
   }
 }

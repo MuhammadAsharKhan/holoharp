@@ -35,6 +35,7 @@ export class HUD {
   // Live tracking nodes
   private readonly eventsList: HTMLElement | null
   private readonly headerNode: HTMLElement | null
+  private readonly statsNode: HTMLElement | null
   private readonly collapseToggle: HTMLElement | null
 
   private readonly events: LiveEvent[] = []
@@ -76,6 +77,9 @@ export class HUD {
     this.headerNode = this.liveContainer.querySelector<HTMLElement>(
       '[data-live-header]',
     )
+    this.statsNode = this.liveContainer.querySelector<HTMLElement>(
+      '[data-live-stats]',
+    )
     this.collapseToggle = this.liveContainer.querySelector<HTMLElement>(
       '[data-collapse-toggle]',
     )
@@ -99,7 +103,14 @@ export class HUD {
     if (nowMs - this.lastPerfUpdate >= PERF_THROTTLE_MS) {
       this.lastPerfUpdate = nowMs
       this.updatePerf(snapshot)
+      this.updateLiveStats(snapshot)
     }
+  }
+
+  /** Update the live-tracking header stats line (fps / hands / points / strings). */
+  private updateLiveStats(snapshot: TelemetrySnapshot): void {
+    if (!this.statsNode) return
+    this.statsNode.textContent = `${snapshot.fps.toFixed(0)} fps / hands ${snapshot.hands} / points ${snapshot.hands * 21} / strings ${this.stringsNode?.textContent ?? '0'}`
   }
 
   /** Add a live-tracking event (updates immediately, not throttled). */
@@ -233,6 +244,7 @@ export class HUD {
     return `
     <div data-live-header role="button" tabindex="0" aria-label="Live tracking events" aria-expanded="true">
       <span><b>live tracking</b></span>
+      <span data-live-stats>0 fps / hands 0 / points 0 / strings 0</span>
       <span data-collapse-toggle class="collapse-toggle" aria-label="Collapse live tracking">▾</span>
     </div>
     <div data-events-list class="live-tracking-list"></div>

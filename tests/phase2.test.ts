@@ -176,8 +176,8 @@ describe('string creation engine', () => {
     expect(plucked).toHaveLength(1);
     expect(plucked[0]!.speedPxPerSec).toBeGreaterThan(600);
 
-    // String-level cooldown is set (220 ms)
-    expect(engine.allStrings[0]!.pluckCooldownUntil).toBe(1264);
+    // String-level cooldown is set (140 ms)
+    expect(engine.allStrings[0]!.pluckCooldownUntil).toBe(1184);
 
     // Rapid re-crossing within the cooldown window -> no second pluck
     engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 300, 100, 1044), 1058);

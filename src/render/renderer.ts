@@ -130,6 +130,29 @@ export class Renderer {
     this.trackingEnabled = enabled
   }
 
+  /** Find the closest point on any fixed string segment to (x, y), if within radius. */
+  private findNearestStringPoint(
+    x: number,
+    y: number,
+    radius: number,
+  ): { x: number; y: number } | null {
+    const strings = this.engine.allStrings
+    let best: { x: number; y: number; dist: number } | null = null
+    for (const s of strings) {
+      const dx = s.p2.x - s.p1.x
+      const dy = s.p2.y - s.p1.y
+      const t = ((x - s.p1.x) * dx + (y - s.p1.y) * dy) / (dx * dx + dy * dy + 0.001)
+      const tClamped = Math.max(0, Math.min(1, t))
+      const cx = s.p1.x + tClamped * dx
+      const cy = s.p1.y + tClamped * dy
+      const dist = Math.hypot(x - cx, y - cy)
+      if (dist <= radius && (best === null || dist < best.dist)) {
+        best = { x: cx, y: cy, dist }
+      }
+    }
+    return best === null ? null : { x: best.x, y: best.y }
+  }
+
   /**
    * One frame. Call from the render loop (requestVideoFrameCallback or rAF).
    * `lastEvent` is the latest pluck event string owned by main.ts.
@@ -173,16 +196,36 @@ export class Renderer {
       const fingertips: FrameFingertip[] = []
       const ratios = this.pinchRatios
 
+      // Hover detection: any fingertip within 18px of a fixed string -> glint.
+      let hoverX: number | null = null
+      let hoverY: number | null = null
+      const HOVER_RADIUS = 18
+
       for (let i = 0; i < count; i += 1) {
         const h = tracked[i]!
         const lm8 = h.mappedLandmarks[8]!
         hands.push({ id: h.id, pinch: h.pinch.isPinching, indexTip: { x: lm8.x, y: lm8.y } })
         ratios[i] = h.pinch.ratio
-        for (const tipId of [8, 12, 16]) {
+
+        // Track ALL fingertips (thumb 4, index 8, middle 12, ring 16, pinky 20)
+        // for reliable pluck + hover detection.
+        for (const tipId of [4, 8, 12, 16, 20]) {
           const lm = h.mappedLandmarks[tipId]!
           fingertips.push({ id: h.id, tip: tipId, x: lm.x, y: lm.y, now })
+
+          // Hover: fingertip near a fixed string -> show crosshair glint.
+          if (hoverX === null) {
+            const near = this.findNearestStringPoint(lm.x, lm.y, HOVER_RADIUS)
+            if (near !== null) {
+              hoverX = near.x
+              hoverY = near.y
+            }
+          }
         }
       }
+
+      // Set hover glint on the string renderer.
+      this.strings.setHoverPoint(hoverX, hoverY)
 
       this.engine.update(hands, fingertips, now)
     }
@@ -190,6 +233,11 @@ export class Renderer {
     // --- Layer 2: fixed strings (glow, orbs, pluck rings, labels) ----------
     const strings = this.engine.allStrings
     this.strings.drawFixedStrings(this.ctx, strings, now, width, height)
+
+    // --- Sparkle dust along strings + hover glint ---------------------------
+    this.strings.updateSparkles(dt)
+    this.strings.drawSparkles(this.ctx)
+    this.strings.drawHoverGlint(this.ctx)
 
     // --- Layer 3: active string + particles (sparks) ------------------------
     this.strings.drawActiveString(this.ctx, this.engine.activeStretch, now)

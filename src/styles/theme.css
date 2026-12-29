@@ -29,9 +29,15 @@ body {
 }
 
 #app {
-  height: 100%;
   width: 100%;
+  min-height: 100vh;
+  overflow-x: hidden;
   position: relative;
+  display: block;
+}
+
+[data-view="app"] #app {
+  height: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -134,7 +140,7 @@ canvas#main-canvas {
   text-shadow: 0 0 10px rgba(255, 191, 105, 0.45);
 }
 
-.controls {
+[data-view="app"] .controls {
   position: absolute;
   top: 72px;
   left: 16px;

@@ -12,6 +12,7 @@
 export interface ControlsCallbacks {
   readonly onMuteToggle: () => void
   readonly onReverbChange: (value: number) => void
+  readonly onBrightnessChange: (value: number) => void
   readonly onClear: () => void
   readonly onUndo: () => void
   readonly onToggleHUD: () => void
@@ -27,6 +28,7 @@ export class Controls {
 
   private muteBtn!: HTMLButtonElement
   private reverbSlider!: HTMLInputElement
+  private brightnessSlider!: HTMLInputElement
   private themeBtn!: HTMLButtonElement
   private recordBtn: HTMLButtonElement | null = null
 
@@ -101,6 +103,26 @@ export class Controls {
       this.callbacks.onReverbChange(value)
     })
     this.container.appendChild(this.reverbSlider)
+
+    // Brightness slider
+    const brightnessLabel = document.createElement('span')
+    brightnessLabel.className = 'label'
+    brightnessLabel.textContent = 'Brightness'
+    this.container.appendChild(brightnessLabel)
+
+    this.brightnessSlider = document.createElement('input')
+    this.brightnessSlider.type = 'range'
+    this.brightnessSlider.min = '0.7'
+    this.brightnessSlider.max = '1.3'
+    this.brightnessSlider.step = '0.05'
+    this.brightnessSlider.value = '1.0'
+    this.brightnessSlider.className = 'dock-slider'
+    this.brightnessSlider.setAttribute('aria-label', 'Camera brightness')
+    this.brightnessSlider.addEventListener('input', (e) => {
+      const value = parseFloat((e.target as HTMLInputElement).value)
+      this.callbacks.onBrightnessChange(value)
+    })
+    this.container.appendChild(this.brightnessSlider)
 
     // Clear
     const clearBtn = document.createElement('button')
