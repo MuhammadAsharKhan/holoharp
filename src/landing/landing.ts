@@ -179,9 +179,61 @@ const LANDING_HTML = `
 
     <div class="hero-figure">
       <div class="figure-frame">
-        <canvas id="ambient-preview-figure" class="figure-canvas" aria-hidden="true"></canvas>
+        <div class="figure-svg" aria-label="Instrument view figure">
+          <svg viewBox="0 0 420 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Instrument view: camera viewport with two pinched hands and a stretched string">
+            <!-- Camera viewport frame -->
+            <rect x="20" y="20" width="380" height="230" fill="none" stroke="var(--lp-ink)" stroke-width="2" rx="8"/>
+            <rect x="30" y="32" width="110" height="22" fill="var(--lp-ink)" rx="4"/>
+            <circle cx="65" cy="43" r="3" fill="var(--lp-ink)"/>
+
+            <!-- Left hand outline -->
+            <g stroke="var(--lp-ink)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 80 200 L 90 180 L 120 150"/>
+              <path d="M 95 175 L 100 165 L 105 155 L 110 150"/>
+              <path d="M 110 170 L 110 155 L 110 140 L 110 130"/>
+              <path d="M 125 170 L 125 155 L 125 140 L 125 130"/>
+              <path d="M 140 170 L 140 155 L 140 140 L 140 130"/>
+            </g>
+            <!-- Left hand landmark dots (21) -->
+            <g fill="var(--lp-ink)">
+              <circle cx="80" cy="200" r="2.5"/><circle cx="90" cy="180" r="2.5"/><circle cx="100" cy="170" r="2.5"/><circle cx="110" cy="160" r="2.5"/><circle cx="120" cy="150" r="2.5"/>
+              <circle cx="95" cy="175" r="2.5"/><circle cx="100" cy="165" r="2.5"/><circle cx="105" cy="155" r="2.5"/><circle cx="110" cy="150" r="2.5"/>
+              <circle cx="110" cy="170" r="2.5"/><circle cx="110" cy="155" r="2.5"/><circle cx="110" cy="140" r="2.5"/><circle cx="110" cy="130" r="2.5"/>
+              <circle cx="125" cy="170" r="2.5"/><circle cx="125" cy="155" r="2.5"/><circle cx="125" cy="140" r="2.5"/><circle cx="125" cy="130" r="2.5"/>
+              <circle cx="140" cy="170" r="2.5"/><circle cx="140" cy="155" r="2.5"/><circle cx="140" cy="140" r="2.5"/><circle cx="140" cy="130" r="2.5"/>
+            </g>
+
+            <!-- Right hand outline -->
+            <g stroke="var(--lp-ink)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 340 200 L 330 180 L 300 150"/>
+              <path d="M 325 175 L 320 165 L 315 155 L 310 150"/>
+              <path d="M 310 170 L 310 155 L 310 140 L 310 130"/>
+              <path d="M 295 170 L 295 155 L 295 140 L 295 130"/>
+              <path d="M 280 170 L 280 155 L 280 140 L 280 130"/>
+            </g>
+            <!-- Right hand landmark dots (21) -->
+            <g fill="var(--lp-ink)">
+              <circle cx="340" cy="200" r="2.5"/><circle cx="330" cy="180" r="2.5"/><circle cx="320" cy="170" r="2.5"/><circle cx="310" cy="160" r="2.5"/><circle cx="300" cy="150" r="2.5"/>
+              <circle cx="325" cy="175" r="2.5"/><circle cx="320" cy="165" r="2.5"/><circle cx="315" cy="155" r="2.5"/><circle cx="310" cy="150" r="2.5"/>
+              <circle cx="310" cy="170" r="2.5"/><circle cx="310" cy="155" r="2.5"/><circle cx="310" cy="140" r="2.5"/><circle cx="310" cy="130" r="2.5"/>
+              <circle cx="295" cy="170" r="2.5"/><circle cx="295" cy="155" r="2.5"/><circle cx="295" cy="140" r="2.5"/><circle cx="295" cy="130" r="2.5"/>
+              <circle cx="280" cy="170" r="2.5"/><circle cx="280" cy="155" r="2.5"/><circle cx="280" cy="140" r="2.5"/><circle cx="280" cy="130" r="2.5"/>
+            </g>
+
+            <!-- Stretched string between index fingertips -->
+            <path d="M 110 150 Q 210 80 310 150" fill="none" stroke="var(--lp-accent)" stroke-width="2.5"/>
+
+            <!-- Sweep / pluck mark with spark lines -->
+            <path d="M 150 140 Q 180 110 210 140" fill="none" stroke="var(--lp-ink-soft)" stroke-width="1.5" opacity="0.7"/>
+            <path d="M 230 145 Q 260 115 290 145" fill="none" stroke="var(--lp-ink-soft)" stroke-width="1.5" opacity="0.7"/>
+
+            <!-- Telemetry strip -->
+            <rect x="20" y="268" width="380" height="32" fill="var(--lp-panel)" rx="6"/>
+            <text x="40" y="290" font-family="var(--lp-font-mono)" font-size="11" fill="var(--lp-ink)">Eb4 &middot; Karplus-Strong &middot; 21 landmarks/hand</text>
+          </svg>
+        </div>
       </div>
-      <p class="figure-caption">Instrument view: stretched strings across the camera feed.</p>
+      <p class="figure-caption">Stretched string held between both hands; sweep a fingertip across to pluck a synthesized note.</p>
     </div>
   </div>
 </header>

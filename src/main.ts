@@ -5,7 +5,7 @@ import { NOTES } from './audio/scale';
 import { getAudioEngine } from './audio/audioEngine';
 import { StringCreationEngine } from './gestures/stringCreation';
 import { Renderer } from './render/renderer';
-import { setCameraBrightness } from './render/cameraGrade';
+import { setCameraBrightness, drawCameraFrame } from './render/cameraGrade';
 import { HUD } from './ui/hud';
 import { ScaleStrip } from './ui/scaleStrip';
 import { Onboarding } from './ui/onboarding';
@@ -22,7 +22,7 @@ import './styles/landing.css';
 
 const APP_HTML = `
 <canvas id="main-canvas" aria-label="Mirrored webcam with hand tracking and string overlay"></canvas>
-<video id="webcam" class="video-hidden" playsinline muted autoplay></video>
+<video id="webcam" class="video-hidden" playsinline webkit-playsinline muted autoplay></video>
 
 <header class="top-bar">
   <div class="top-left" id="perf-pill"></div>
@@ -44,12 +44,26 @@ const APP_HTML = `
 
 <div class="bottom">
   <div id="scale-strip" class="scale-strip" aria-label="24-note scale strip"></div>
-  <div id="dock" class="dock" aria-label="Controls"></div>
   <div id="live-tracking" class="live-tracking" aria-label="Live tracking events"></div>
+  <div id="dock" class="dock" aria-label="Controls"></div>
 </div>
 
 <div id="onboarding-container"></div>
 <div id="error-banner" class="error-banner" role="alert" hidden></div>
+`;
+
+// Startup gate shown when navigating directly to /#app (hash, refresh, bookmark).
+// Instead of silently calling getUserMedia on load, we show centered buttons so
+// the user explicitly consents to camera + audio (a valid user gesture).
+const STARTUP_GATE_HTML = `
+<div class="startup-gate" role="dialog" aria-modal="true" aria-label="Start instrument">
+  <div class="startup-gate-card">
+    <h2>HoloHarp</h2>
+    <p>Spatial hand tracking instrument — camera access is required to play.</p>
+    <button type="button" class="btn btn-primary startup-btn" data-action="start-camera">Tap to Start Camera &amp; Sound</button>
+    <button type="button" class="btn btn-outline startup-btn" data-action="demo">Try Demo Mode</button>
+  </div>
+</div>
 `;
 
 const pinchRatios = new Float64Array(2)
@@ -443,6 +457,7 @@ export async function startApp(demo: boolean): Promise<void> {
   // permission prompt). Starting getUserMedia immediately on the Launch click
   // means the camera is not blocked behind audio context unlock.
   let cameraReady = false
+  let rendererReady = demo
   if (!demo) {
     // Secure-context + API diagnostics (required on iOS/Android: camera only
     // works over HTTPS or localhost). Only gate when isSecureContext is
@@ -475,6 +490,10 @@ export async function startApp(demo: boolean): Promise<void> {
         video.videoWidth || 1280,
         video.videoHeight || 720
       )
+
+      // Start the render loop immediately so the camera frame is drawn as soon
+      // as the video is ready — even before MediaPipe finishes loading.
+      schedule(step)
     } catch (error) {
       cameraState = 'error'
       const message = error instanceof Error ? error.message : 'Camera startup failed.'
@@ -485,9 +504,9 @@ export async function startApp(demo: boolean): Promise<void> {
       return
     }
 
-    // 3s readyState stall watcher: if the video feed hasn't reached
-    // readyState >= 2 within 3 seconds, show an error banner with a
-    // "Use Demo Mode" fallback so the user is never stuck on a black screen.
+    // 2500ms readyState stall watcher: if the video feed hasn't reached
+    // readyState >= 2 within 2.5 seconds, show an error banner with a visible
+    // "Retry Camera" + "Use Demo Mode" fallback so the user is never stuck.
     const stallWatcher = setTimeout(() => {
       if (!cameraReady || video.readyState >= 2) return
       cameraReady = false
@@ -495,13 +514,17 @@ export async function startApp(demo: boolean): Promise<void> {
       showError(
         errorBanner,
         'Camera feed is not ready. Autoplay may have been blocked by the browser.',
+        'Retry Camera',
+        () => {
+          void startApp(false)
+        },
         'Use Demo Mode',
         () => {
           enableDemoMode()
         },
       )
       console.error('[HoloHarp] Camera readyState stall: readyState=' + video.readyState)
-    }, 3000)
+    }, 2500)
 
     const clearWatcher = (): void => {
       clearTimeout(stallWatcher)
@@ -589,6 +612,7 @@ export async function startApp(demo: boolean): Promise<void> {
   renderer = new Renderer(ctx, video, tracker!, engine, mapping, (snapshot, nowMs) => {
     if (hud) hud.update(snapshot, nowMs)
   })
+  rendererReady = true
 
   // Phase 6: performance guard — degrades particle cap / bloom res when FPS < 45.
   perfGuard = new PerfGuard()
@@ -613,7 +637,7 @@ export async function startApp(demo: boolean): Promise<void> {
   })
 
   // Start render loop
-  const step = (now: number): void => {
+  function step(now: number): void {
     scheduled = false
     // Pause rendering while the tab is hidden (visibility API).
     if (isVisibilityPaused()) {
@@ -624,9 +648,9 @@ export async function startApp(demo: boolean): Promise<void> {
     if (demoMode?.getEnabled()) {
       demoMode.tick(now)
     }
-    if (renderer !== null && engine !== null) {
-      // renderer.render draws fixed strings even without a camera (demo mode);
-      // it gates tracking + gesture updates internally on video readiness.
+
+    if (rendererReady && renderer !== null && engine !== null) {
+      // Full pipeline: camera frame + tracking + strings + effects.
       renderer.render(now, lastEvent)
 
       // Phase 6: feed measured FPS into the perf guard.
@@ -661,11 +685,26 @@ export async function startApp(demo: boolean): Promise<void> {
         prevPinchStates = pinchStates
       }
     } else {
-      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      // Phase 1: video-only — draw the mirrored camera frame as soon as the
+      // video is ready, before MediaPipe / the renderer are initialized.
+      if (video.readyState >= 2 && video.currentTime > 0) {
+        drawCameraFrame(ctx, video, mapping)
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height)
+      }
+      // Still update basic HUD fields in phase 1.
+      if (hud) {
+        hud.setCameraState(cameraState)
+        hud.setReadyState(video.readyState)
+      }
     }
     schedule(step)
   }
-  schedule(step)
+
+  // In demo mode there is no camera to wait for; start the full pipeline now.
+  if (demo) {
+    schedule(step)
+  }
 
   // Resume the render loop when the tab becomes visible again.
   setVisibilityResume(() => schedule(step))
@@ -755,8 +794,8 @@ export async function stopApp(): Promise<void> {
   startLanding()
 }
 
-// Helper: show error banner
-function showError(container: HTMLElement, message: string, actionLabel?: string, onAction?: () => void): void {
+// Helper: show error banner with one or two action buttons.
+function showError(container: HTMLElement, message: string, actionLabel?: string, onAction?: () => void, actionLabel2?: string, onAction2?: () => void): void {
   container.classList.add('startup-error')
   container.hidden = false
   container.replaceChildren()
@@ -776,14 +815,43 @@ function showError(container: HTMLElement, message: string, actionLabel?: string
     })
     container.appendChild(btn)
   }
+  if (actionLabel2 && onAction2) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'dock-btn'
+    btn.textContent = actionLabel2
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation()
+      onAction2()
+    })
+    container.appendChild(btn)
+  }
 }
 
 // Entry point: landing page first; app only after Launch / Demo Mode click
 // (or when returning to an app view via the #app hash).
+// Direct /#app navigation (hash, refresh, bookmark) does NOT start the camera
+// silently — it shows a startup gate so the user explicitly consents.
 ;(function () {
   if (location.hash === '#app') {
-    void startApp(false)
+    mountStartupGate()
   } else {
     startLanding()
   }
 })()
+
+function mountStartupGate(): void {
+  const app = document.getElementById('app')!
+  app.innerHTML = STARTUP_GATE_HTML
+  app.setAttribute('data-view', 'landing')
+
+  const startBtn = app.querySelector<HTMLElement>('[data-action="start-camera"]')!
+  const demoBtn = app.querySelector<HTMLElement>('[data-action="demo"]')!
+
+  startBtn.addEventListener('click', () => {
+    void startApp(false)
+  })
+  demoBtn.addEventListener('click', () => {
+    void startApp(true)
+  })
+}

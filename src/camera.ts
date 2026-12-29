@@ -9,11 +9,11 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
     throw makeCameraError('unsupported', 'This browser does not support webcam access. Open HoloHarp in a modern browser over HTTPS or localhost.');
   }
 
-  // Try front-facing ('user') first, fall back to any available camera.
+  // Fallback order: user-facing full constraints → user-facing only → any video.
   const constraints = [
-    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user', audio: false } },
-    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'environment', audio: false } },
-    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, audio: false } },
+    { audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } },
+    { audio: false, video: { facingMode: 'user' } },
+    { audio: false, video: true },
   ] as const;
 
   let stream: MediaStream | null = null;
