@@ -44,22 +44,34 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
   }
 
   video.srcObject = stream;
+
+  // iOS Safari requires these attributes to decode and show the video feed.
+  // Without playsinline/webkit-playsinline, video may go fullscreen or black.
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('webkit-playsinline', '');
+  video.setAttribute('muted', '');
+  video.setAttribute('autoplay', '');
+
   await video.play();
 
   // Wait for loadedmetadata so videoWidth/videoHeight are populated before
   // the render loop reads them. Without this, the canvas can be cleared on
   // the first frames because video.videoWidth is still 0.
-  if (video.readyState < 2) {
-    await new Promise<void>((resolve) => {
-      const onLoaded = (): void => {
-        video.removeEventListener('loadedmetadata', onLoaded);
-        resolve();
-      };
-      video.addEventListener('loadedmetadata', onLoaded, { once: true });
-      // Fallback timeout in case the event never fires.
-      setTimeout(resolve, 2000);
-    });
-  }
+  await new Promise<void>((resolve) => {
+    if (video.readyState >= 2) {
+      resolve();
+      return;
+    }
+    const onLoaded = (): void => {
+      video.removeEventListener('loadedmetadata', onLoaded);
+      resolve();
+    };
+    video.addEventListener('loadedmetadata', onLoaded, { once: true });
+    // Fallback timeout in case the event never fires.
+    setTimeout(resolve, 2000);
+  });
 
   return stream;
 }

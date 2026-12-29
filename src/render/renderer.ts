@@ -144,7 +144,13 @@ export class Renderer {
     this.ctx.clearRect(0, 0, width, height)
 
     // --- Layer 1: mirrored video with cinematic grade -----------------------
-    drawCameraFrame(this.ctx, this.video, this.mapping)
+    // Only draw once the video has enough data (readyState >= 2) and has
+    // started playing (currentTime > 0). On iOS the video can take a moment
+    // to begin decoding after getUserMedia; drawing before then yields a
+    // black/blank canvas frame.
+    if (this.video.readyState >= 2 && this.video.currentTime > 0) {
+      drawCameraFrame(this.ctx, this.video, this.mapping)
+    }
 
     // --- Tracking + gesture engine -----------------------------------------
     let count = 0

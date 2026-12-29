@@ -20,7 +20,12 @@ body {
   line-height: 1.35;
   height: 100%;
   width: 100%;
-  overflow: hidden;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  overflow-y: auto;
 }
 
 #app {
@@ -39,7 +44,16 @@ canvas#main-canvas {
 }
 
 .video-hidden {
-  display: none !important;
+  /* Visually hidden but kept in the layout so iOS Safari still decodes
+   * video frames. display:none would stop decoding and give a black feed. */
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
 }
 
 .camera-error {

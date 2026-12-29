@@ -442,6 +442,24 @@ export async function startApp(demo: boolean): Promise<void> {
 
   // Start camera (skipped entirely in demo mode — no camera, no permission prompt).
   if (!demo) {
+    // Secure-context + API diagnostics (required on iOS/Android: camera only
+    // works over HTTPS or localhost). Only gate when isSecureContext is
+    // explicitly false (not undefined, which occurs in test environments).
+    if (typeof navigator !== 'undefined' && window.isSecureContext === false) {
+      cameraState = 'error'
+      showError(
+        errorBanner,
+        'Camera access requires a secure connection (HTTPS or localhost). ' +
+          'You can still play without the camera:',
+        'Use Demo Mode',
+        () => {
+          enableDemoMode()
+        },
+      )
+      console.error('[HoloHarp] Not a secure context; camera disabled.')
+      return
+    }
+
     stream = null
     try {
       stream = await startCamera(video)
