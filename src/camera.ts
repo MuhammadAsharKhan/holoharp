@@ -10,10 +10,15 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
   }
 
   try {
+    // Lower resolution on small screens keeps the decode + track pipeline light
+    // on phones, which reduces camera lag. 'ideal' is a hint — the browser may
+    // still pick something close, so this is a soft cap, not a hard limit.
+    const isSmallScreen = window.screen.width < 768;
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: isSmallScreen ? 640 : 1280 },
+        height: { ideal: isSmallScreen ? 480 : 720 },
+        frameRate: { ideal: 30 },
         facingMode: 'user',
       },
       audio: false,

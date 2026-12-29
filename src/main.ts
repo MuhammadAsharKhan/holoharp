@@ -163,9 +163,11 @@ async function main(): Promise<void> {
   }
   console.log('[HoloHarp] Canvas context ready')
 
-  // Resize handling (DPR-aware canvas sizing)
+  // Resize handling (DPR-aware canvas sizing). Cap DPR at 2 on small screens
+  // so phones don't render at 3x native resolution, which causes lag.
   const applySize = (): void => {
-    const dpr = Math.max(1, window.devicePixelRatio || 1)
+    const rawDpr = Math.max(1, window.devicePixelRatio || 1)
+    const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
     const width = Math.max(1, Math.round(canvas.clientWidth * dpr))
     const height = Math.max(1, Math.round(canvas.clientHeight * dpr))
     if (canvas.width !== width) canvas.width = width
@@ -230,12 +232,19 @@ async function main(): Promise<void> {
       const noteName = NOTES[event.noteIndex]!.name
       lastEvent = 'flick ' + Math.round(event.speedPxPerSec) + ' px/s -> play ' + noteName
 
-      // Play the plucked note through the audio engine
+      // Play the plucked note through the audio engine.
+      // Resume the AudioContext first — mobile browsers keep it suspended
+      // until the first touch gesture, so a pluck without a prior click
+      // would otherwise produce silence. resume() is fire-and-forget; the
+      // scheduled note plays once the context becomes active.
       try {
         const eng = ensureAudioEngine()
+        if (eng.isSuspended) {
+          void eng.resume()
+        }
         eng.playNote(event.noteIndex, event.volume, event.brightness, event.pan)
       } catch {
-        // Audio may not be initialized yet; the user needs to click/press a key first
+        // Audio may not be initialized yet; the user needs to click/press/tap first
       }
 
       // Trigger Phase 4 pluck effects on the rendered string.
@@ -266,14 +275,17 @@ async function main(): Promise<void> {
   }
   schedule(step)
 
-  // Initialize audio on first user gesture (browser requirement)
+  // Initialize audio on first user gesture (browser requirement).
+  // Mobile browsers resume on touchstart; desktop on click/keydown.
   const startAudioOnce = (): void => {
     void initAudio()
     window.removeEventListener('click', startAudioOnce)
     window.removeEventListener('keydown', startAudioOnce)
+    window.removeEventListener('touchstart', startAudioOnce)
   }
   window.addEventListener('click', startAudioOnce, { once: false })
   window.addEventListener('keydown', startAudioOnce, { once: false })
+  window.addEventListener('touchstart', startAudioOnce, { once: false, passive: true })
 
   // Clean up audio on page unload
   window.addEventListener('beforeunload', () => {

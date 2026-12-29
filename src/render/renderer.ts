@@ -166,7 +166,9 @@ export class Renderer {
     this.hands.draw(this.ctx, this.tracker.trackedHands, count, now)
 
     // --- Layer 5: bloom overlay (bright layers only) ------------------------
-    const dpr = Math.max(1, window.devicePixelRatio || 1)
+    const rawDpr = Math.max(1, window.devicePixelRatio || 1)
+    // Cap bloom offscreen resolution on small screens to keep phones fast.
+    const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
     this.bloom.capture(
       width,
       height,
