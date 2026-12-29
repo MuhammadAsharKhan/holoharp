@@ -1,0 +1,417 @@
+import type { StringRecord } from '../state/stringStore'
+import { NOTES } from '../audio/scale'
+import { StringStore } from '../state/stringStore'
+
+/** String creation state machine.
+ *  States: IDLE -> ARMED -> STRETCHING -> FROZEN.
+ *  Tracks two pinching hands by slot (0 or 1), not by MediaPipe ID,
+ *  so ID swaps during fast crossing cannot split/duplicate strings.
+ */
+export type StringCreationState = 'IDLE' | 'ARMED' | 'STRETCHING' | 'FROZEN'
+
+export interface StringCreationEngineOptions {
+  /** Called when a string is created (push to store + emit event). */
+  onStringCreated?: (string: StringRecord) => void
+  /** Called when a string is deleted. */
+  onStringDeleted?: (id: string) => void
+  /** Called when all strings are cleared. */
+  onCleared?: () => void
+  /** Called for pluck events. */
+  onPluck?: (event: {
+    stringId: string
+    noteIndex: number
+    frequency: number
+    noteName: string
+    speedPxPerSec: number
+    volume: number
+    brightness: number
+    pan: number
+    hitPoint: { x: number; y: number }
+    timestamp: number
+  }) => void
+  /** Canvas width, for normalized length mapping. */
+  canvasWidth: number
+  /** Canvas height, for normalized length mapping. */
+  canvasHeight: number
+}
+
+/** Engine that manages the string-creation state machine. */
+export class StringCreationEngine {
+  private state: StringCreationState = 'IDLE'
+  private store = new StringStore()
+  private handSlots = new Map<number, number>() // handId -> slot (0 or 1)
+  private handDisappearTimers = new Map<number, number>() // handId -> time it disappeared
+  private fingerPrevPositions = new Map<number, { x: number; y: number; now: number }>()
+  private lastIndexTips = new Map<number, { x: number; y: number }>() // handId -> last valid index tip
+  private pluckSuppressFrames = 0 // suppress pluck detection for N frames after a freeze
+  private pendingRelease = false
+  private releaseTimestamp = 0
+  /** Cached endpoints of the currently stretching (active) string, canvas px. Null when not stretching. */
+  private cachedStretch: { p0: { x: number; y: number }; p1: { x: number; y: number } } | null = null
+
+  private options: StringCreationEngineOptions
+
+  constructor(options: StringCreationEngineOptions) {
+    this.options = options
+  }
+
+  /** Number of fixed strings currently stored. */
+  get stringCount(): number {
+    return this.store.stringCount
+  }
+
+  /** All fixed strings (read-only). */
+  get allStrings(): ReadonlyArray<StringRecord> {
+    return this.store.allStrings
+  }
+
+  /** Current stretching (active) string endpoints in canvas px, or null when not stretching. */
+  get activeStretch(): { p0: { x: number; y: number }; p1: { x: number; y: number } } | null {
+    return this.cachedStretch
+  }
+
+  /** Undo the most recently created string. */
+  undoLastString(): void {
+    this.store.undoLastString()
+  }
+
+  /** Clear all fixed strings. */
+  clearStrings(): void {
+    this.store.clearStrings()
+  }
+
+  /** Call this each frame with detected hands and pinch states. */
+  update(
+    hands: Array<{ id: number; pinch: boolean; indexTip: { x: number; y: number } }>,
+    fingertips: Array<{ id: number; tip: number; x: number; y: number; now: number }>,
+    now: number,
+  ): void {
+    // No-op if state is FROZEN and nothing to do
+    if (this.state === 'FROZEN' && !this.pendingRelease) {
+      return
+    }
+
+    const pinchingHandIds: number[] = []
+    const nonPinchingHandIds: number[] = []
+    for (const h of hands) {
+      if (h.pinch) {
+        pinchingHandIds.push(h.id)
+      } else {
+        nonPinchingHandIds.push(h.id)
+      }
+    }
+
+    // Track disappearance of hands that are currently in a slot.
+    // A timer starts when the hand first vanishes and persists across frames;
+    // it fires only after 150 ms of continuous absence.
+    for (const handId of this.handSlots.keys()) {
+      const stillPresent = hands.some(function (h) { return h.id === handId })
+      if (!stillPresent) {
+        if (!this.handDisappearTimers.has(handId)) {
+          this.handDisappearTimers.set(handId, now)
+        } else if (now - this.handDisappearTimers.get(handId)! > 150) {
+          this.handleHandDisappearance(handId, hands, now)
+          this.handDisappearTimers.delete(handId)
+        }
+      } else {
+        this.handDisappearTimers.delete(handId)
+      }
+    }
+
+    switch (this.state) {
+      case 'IDLE': {
+        // ARMED when both hands are visible and neither is pinching.
+        if (hands.length >= 2 && nonPinchingHandIds.length >= 2) {
+          // Reset hand slots
+          this.handSlots.clear()
+          this.fingerPrevPositions.clear()
+          this.cachedStretch = null
+          this.state = 'ARMED'
+        }
+        break
+      }
+
+      case 'ARMED': {
+        // Both hands become pinching -> STRETCHING
+        if (pinchingHandIds.length >= 2) {
+          // Assign slots 0 and 1 to the two pinching hands
+          const sorted = pinchingHandIds.slice().sort()
+          const hand0Id = sorted[0]!
+          const hand1Id = sorted[1]!
+          this.handSlots.set(hand0Id, 0)
+          this.handSlots.set(hand1Id, 1)
+
+          // Capture initial endpoints
+          const initial0 = this.getHandIndexTip(hand0Id, hands)
+          const initial1 = this.getHandIndexTip(hand1Id, hands)
+
+          this.state = 'STRETCHING'
+          this.pendingRelease = false
+          // No string created yet — endpoints will be updated each frame
+        }
+        break
+      }
+
+      case 'STRETCHING': {
+        // The pre-switch disappearance loop may have promoted us to FROZEN.
+        if (this.state !== 'STRETCHING') break
+
+        // Update endpoints every frame from tracked hand slots
+        const handIds = Array.from(this.handSlots.keys())
+        const hand0Id = handIds[0]
+        const hand1Id = handIds.find(function (k) { return k !== hand0Id })
+
+        if (hand0Id === undefined || hand1Id === undefined) break
+
+        const tip0 = this.getHandIndexTip(hand0Id, hands)
+        const tip1 = this.getHandIndexTip(hand1Id, hands)
+        if (!tip0 || !tip1) break
+
+        // Publish the active (stretching) string endpoints for the renderer.
+        this.cachedStretch = {
+          p0: { x: tip0!.x, y: tip0!.y },
+          p1: { x: tip1!.x, y: tip1!.y },
+        }
+
+        // Check for release: either hand releases pinch
+        const hand0Pinching = hands.some(function (h) { return h.id === hand0Id && h.pinch })
+        const hand1Pinching = hands.some(function (h) { return h.id === hand1Id && h.pinch })
+
+        if (!hand0Pinching || !hand1Pinching) {
+          // Either hand released -> FROZE string
+          this.state = 'FROZEN'
+          this.cachedStretch = null
+          this.pendingRelease = true
+          this.releaseTimestamp = now
+
+          // Compute string from current endpoints
+          const p0 = tip0!
+          const p1 = tip1!
+          const stringLength = Math.hypot(p1.x - p0.x, p1.y - p0.y)
+          const palmDiag = Math.hypot(this.options.canvasWidth, this.options.canvasHeight)
+          const normalizedLength = stringLength / palmDiag
+
+          const _minLen = 0.08
+          const _maxLen = 0.75
+          const t = Math.max(0, Math.min(1, (normalizedLength - _minLen) / (_maxLen - _minLen)))
+          const noteIndex = Math.round((1 - t) * (NOTES.length - 1))
+
+          const freq = NOTES[noteIndex]!.freq
+          const noteName = NOTES[noteIndex]!.name
+
+          // Push to store
+          const record = this.store.addString(p0, p1, noteIndex, freq, noteName)
+
+          // Emit stringCreated event
+          this.options.onStringCreated?.(record)
+
+          // Suppress pluck detection for the first couple of frames after a
+          // freeze so a fingertip resting on/sliding off the new endpoint does
+          // not spuriously pluck the just-frozen string.
+          this.pluckSuppressFrames = 2
+
+          // Stay in FROZEN until the release cooldown elapses so fixed-string
+          // pluck detection can run against the new string.
+          break
+        }
+
+        // Track fingertip positions for pluck detection (also records last valid tips).
+        this.trackFingertips(hands, fingertips, now)
+        break
+      }
+
+      case 'FROZEN': {
+        // If the release cooldown expired, transition to ARMED without running
+        // pluck detection on the transition frame — stale fingertip positions
+        // against a string whose cooldown has lapsed would otherwise cause a
+        // spurious pluck.
+        if (this.pendingRelease && now - this.releaseTimestamp > 220) {
+          this.pendingRelease = false
+          this.state = 'ARMED'
+          this.cachedStretch = null
+          this.handSlots.clear()
+          this.fingerPrevPositions.clear()
+          this.lastIndexTips.clear()
+          break
+        }
+
+        // Pluck detection runs against fixed strings while the string is frozen.
+        this.trackFingertips(hands, fingertips, now)
+
+        // If both hands are re-pinching after freeze, go back to ARMED/STRETCHING
+        const pinchingCount = hands.filter(function (h) { return h.pinch }).length
+        if (pinchingCount >= 2 && !this.pendingRelease) {
+          // Check that both hands were non-pinching before starting new string
+          const wasNonPinchingBefore = nonPinchingHandIds.length >= 2
+          if (wasNonPinchingBefore) {
+            this.state = 'IDLE'
+            // Will re-enter ARMED/STRETCHING on next frame
+          }
+        }
+        break
+      }
+    }
+  }
+
+  /** Handle hand disappearance during STRETCHING — freeze at last valid endpoints. */
+  private handleHandDisappearance(
+    disappearedHandId: number,
+    hands: Array<{ id: number; pinch: boolean; indexTip: { x: number; y: number } }>,
+    now: number,
+  ): void {
+    // Find the other hand still present
+    const otherHand = hands.find(function (h) { return h.id !== disappearedHandId })
+    if (!otherHand) return
+
+    const disappearedTip = this.lastIndexTips.get(disappearedHandId)
+    const otherTip = this.getHandIndexTip(otherHand.id, hands)
+    if (!disappearedTip || !otherTip) return
+
+    // Freeze string at last valid endpoints
+    const p0 = disappearedTip
+    const p1 = otherTip!
+    const stringLength = Math.hypot(p1.x - p0.x, p1.y - p0.y)
+    const palmDiag = Math.hypot(this.options.canvasWidth, this.options.canvasHeight)
+    const normalizedLength = stringLength / palmDiag
+
+    const _minLen = 0.08
+    const _maxLen = 0.75
+    const t = Math.max(0, Math.min(1, (normalizedLength - _minLen) / (_maxLen - _minLen)))
+    const noteIndex = Math.round((1 - t) * (NOTES.length - 1))
+
+    const freq = NOTES[noteIndex]!.freq
+    const noteName = NOTES[noteIndex]!.name
+
+    const record = this.store.addString(p0, p1, noteIndex, freq, noteName)
+    this.options.onStringCreated?.(record)
+
+    this.state = 'FROZEN'
+    this.cachedStretch = null
+    this.pendingRelease = true
+    this.releaseTimestamp = now
+    this.handSlots.clear()
+    this.fingerPrevPositions.clear()
+    this.lastIndexTips.clear()
+    this.pluckSuppressFrames = 2
+  }
+
+  /** Get the index tip for a given hand ID, or undefined if not found. */
+  private getHandIndexTip(handId: number, hands: Array<{ id: number; pinch: boolean; indexTip: { x: number; y: number } }>): { x: number; y: number } | undefined {
+    const hand = hands.find(function (h) { return h.id === handId })
+    return hand?.indexTip
+  }
+
+  /** Track fingertip positions for pluck detection. */
+  private trackFingertips(
+    hands: Array<{ id: number; pinch: boolean; indexTip: { x: number; y: number } }>,
+    fingertips: Array<{ id: number; tip: number; x: number; y: number; now: number }>,
+    now: number,
+  ): void {
+    // Decrement pluck suppression counter (set after a string freezes).
+    // Check suppression *before* decrementing so N frames are actually suppressed.
+    const suppressed = this.pluckSuppressFrames > 0
+    if (suppressed) {
+      this.pluckSuppressFrames -= 1
+    }
+
+    // For each hand slot, track the index fingertip position.
+    // Use hand.indexTip (always available from the hands array) rather than the
+    // optional fingertips array, so last valid tips are recorded even when
+    // fingertips data is sparse.
+    for (const [handId, slot] of this.handSlots) {
+      const hand = hands.find(function (h) { return h.id === handId })
+      if (!hand) continue
+
+      const tip = hand.indexTip
+      if (!tip) continue
+
+      // Remember the last valid index tip for this hand (used on hand loss).
+      this.lastIndexTips.set(handId, { x: tip.x, y: tip.y })
+
+      const prev = this.fingerPrevPositions.get(handId)
+      if (prev && !suppressed) {
+        const dx = tip.x - prev.x
+        const dy = tip.y - prev.y
+        const distance = Math.hypot(dx, dy)
+        const dt = Math.max(0.008, Math.min(0.05, (now - prev.now) / 1000))
+        const speedPxPerSec = distance / dt
+
+        // Emit pluck if fingertip crosses a string
+        this.checkPluck(handId, slot, tip, now, speedPxPerSec)
+      }
+
+      // Store current position as previous for next frame
+      this.fingerPrevPositions.set(handId, { x: tip.x, y: tip.y, now })
+    }
+  }
+
+  /** Check if a fingertip has crossed/plucked a string. */
+  private checkPluck(
+    handId: number,
+    slot: number,
+    tip: { x: number; y: number },
+    now: number,
+    speedPxPerSec: number,
+  ): void {
+    const strings = this.store.allStrings
+
+    // Do not pluck the active/stretching string — there is no fixed string yet
+    // during STRETCHING; pluck only happens in FROZEN state after a string is created.
+
+    for (const string of strings) {
+      // Skip if this string is on cooldown
+      if (now < string.pluckCooldownUntil) continue
+
+      // Simple proximity check: distance from tip to string segment < 10px
+      const dx = string.p2.x - string.p1.x
+      const dy = string.p2.y - string.p1.y
+      // Project tip onto string segment
+      const t = ((tip.x - string.p1.x) * dx + (tip.y - string.p1.y) * dy) / (dx * dx + dy * dy + 0.001)
+      const tClamped = Math.max(0, Math.min(1, t))
+      const closestX = string.p1.x + tClamped * dx
+      const closestY = string.p1.y + tClamped * dy
+      const dist = Math.hypot(tip.x - closestX, tip.y - closestY)
+
+      if (dist < 10 && speedPxPerSec > 600) {
+        // Pluck hit!
+        const freq = string.frequency
+        const noteName = string.noteName
+        const volume = Math.max(0.15, Math.min(1, speedPxPerSec / 2500))
+        const brightness = Math.max(0.6, Math.min(1.5, 0.6 + speedPxPerSec / 3500))
+        const pan = Math.max(-1, Math.min(1, (tip.x / this.options.canvasWidth) * 2 - 1))
+
+        this.options.onPluck?.({
+          stringId: string.id,
+          noteIndex: string.noteIndex,
+          frequency: freq,
+          noteName,
+          speedPxPerSec,
+          volume,
+          brightness,
+          pan,
+          hitPoint: { x: tip.x, y: tip.y },
+          timestamp: now,
+        })
+
+        // Set cooldown
+        this.store.setCooldownUntil(string.id, now + 220)
+        break // One pluck per frame
+      }
+    }
+  }
+}
+
+/** Reset the engine to initial state. */
+export function resetStringCreationEngine(): StringCreationEngine {
+  return new StringCreationEngine({
+    canvasWidth: 1280,
+    canvasHeight: 720,
+    onStringCreated: function () { },
+    onStringDeleted: function () { },
+    onCleared: function () { },
+    onPluck: function () { },
+  })
+}
+
+/** No-op implementations for optional callbacks. */
+export const noop = function () { }

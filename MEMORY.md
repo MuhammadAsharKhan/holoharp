@@ -1,0 +1,2 @@
+- audit-phase1: Phase 1 HoloHarp audit — package versions, tests, build, runtime metrics, mirror pipeline, pinch clamp, file count — all verified ✓ — 2026-12-29
+- [Phase 2 complete](memory/phase2-complete.md) — gesture/string engine implemented and verified: 19/19 tests pass, strict TS clean, production build OK — 2026-12-29

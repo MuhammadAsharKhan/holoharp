@@ -1,0 +1,229 @@
+:root {
+  --bg: #050711;
+  --panel: rgba(12, 20, 38, 0.62);
+  --panel-border: 1px solid rgba(54, 237, 255, 0.22);
+  --cyan: #36edff;
+  --violet: #a78bfa;
+  --amber: #ffbf69;
+  --text: #e7ecf7;
+  --text-dim: #8d98b0;
+  --font-ui: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.35;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+#app {
+  height: 100%;
+  width: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+canvas#main-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: radial-gradient(circle at 50% 40%, #0d1733 0%, #050711 100%);
+}
+
+.video-hidden {
+  display: none !important;
+}
+
+.camera-error {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  gap: 16px;
+  padding: 24px;
+  background: linear-gradient(180deg, rgba(5, 7, 17, 0.94), rgba(3, 6, 14, 0.98));
+  border: 1px solid rgba(248, 82, 99, 0.35);
+  color: #ff7a8a;
+  text-align: center;
+}
+
+.camera-error h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ff7a8a;
+}
+
+.camera-error p {
+  margin: 0;
+  color: var(--text-dim);
+  max-width: 320px;
+}
+
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  padding: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.debug-pill {
+  pointer-events: auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: min(100%, 720px);
+  gap: 6px 14px;
+  padding: 7px 14px;
+  border: 1px solid rgba(54, 237, 255, 0.32);
+  border-radius: 999px;
+  background: rgba(12, 20, 38, 0.72);
+  color: var(--text);
+  backdrop-filter: blur(6px);
+  white-space: nowrap;
+}
+
+.debug-pill b {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-pill .label {
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.debug-pill .pinch-ratio {
+  font-size: 13px;
+}
+
+.pinching {
+  color: var(--amber) !important;
+  text-shadow: 0 0 10px rgba(255, 191, 105, 0.45);
+}
+
+.controls {
+  position: absolute;
+  top: 72px;
+  left: 16px;
+  z-index: 10;
+  display: grid;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.panel {
+  padding: 12px 14px;
+  border: 1px solid rgba(54, 237, 255, 0.24);
+  background: rgba(12, 20, 38, 0.7);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+}
+
+.panel h3 {
+  margin: 0 0 8px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--cyan);
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 72px 110px 6ch;
+  gap: 8px 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.slider-row input[type='range'] {
+  width: 110px;
+  accent-color: var(--cyan);
+  background: none;
+}
+
+.slider-row .value {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.slider-row .range-badge {
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.error-banner {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: min(520px, calc(100% - 48px));
+  padding: 10px 16px;
+  border: 1px solid rgba(248, 82, 99, 0.5);
+  background: rgba(12, 16, 32, 0.92);
+  color: #ff7a8a;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.startup-error {
+  position: fixed;
+  inset: 0;
+  left: 0;
+  width: 100%;
+  transform: none;
+  z-index: 60;
+  display: grid;
+  place-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: #050711;
+  color: var(--text);
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.startup-error[hidden] {
+  display: none;
+}
+
+.startup-error strong {
+  color: #ff7a8a;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.startup-error p {
+  max-width: 420px;
+  margin: 0 auto;
+  color: var(--text-dim);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #050711;
+    --panel-border: 1px solid rgba(54, 237, 255, 0.22);
+  }
+}
