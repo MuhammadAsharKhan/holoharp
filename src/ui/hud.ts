@@ -39,7 +39,7 @@ export class HUD {
   private readonly collapseToggle: HTMLElement | null
 
   private readonly events: LiveEvent[] = []
-  private collapsed = false
+  private collapsed = typeof window !== 'undefined' && window.screen.width < 768
   private lastPerfUpdate = -Infinity
   private hidden = false
 
@@ -71,6 +71,9 @@ export class HUD {
     this.audioNode = this.perfContainer.querySelector<HTMLElement>('[data-audio]')
 
     this.liveContainer.innerHTML = this.liveTrackingHTML()
+    if (this.collapsed) {
+      this.liveContainer.classList.add('collapsed')
+    }
     this.eventsList = this.liveContainer.querySelector<HTMLElement>(
       '[data-events-list]',
     )
@@ -219,9 +222,13 @@ export class HUD {
     if (this.collapsed) {
       this.liveContainer.classList.add('collapsed')
       this.collapseToggle?.setAttribute('aria-expanded', 'false')
+      this.collapseToggle?.setAttribute('aria-label', 'Expand live tracking')
+      if (this.collapseToggle) this.collapseToggle.textContent = '▸'
     } else {
       this.liveContainer.classList.remove('collapsed')
       this.collapseToggle?.setAttribute('aria-expanded', 'true')
+      this.collapseToggle?.setAttribute('aria-label', 'Collapse live tracking')
+      if (this.collapseToggle) this.collapseToggle.textContent = '▾'
     }
   }
 
@@ -242,10 +249,10 @@ export class HUD {
 
   private liveTrackingHTML(): string {
     return `
-    <div data-live-header role="button" tabindex="0" aria-label="Live tracking events" aria-expanded="true">
+    <div data-live-header role="button" tabindex="0" aria-label="Live tracking events" aria-expanded="${this.collapsed ? 'false' : 'true'}">
       <span><b>live tracking</b></span>
       <span data-live-stats>0 fps / hands 0 / points 0 / strings 0</span>
-      <span data-collapse-toggle class="collapse-toggle" aria-label="Collapse live tracking">▾</span>
+      <span data-collapse-toggle class="collapse-toggle" aria-label="Collapse live tracking">${this.collapsed ? '▸' : '▾'}</span>
     </div>
     <div data-events-list class="live-tracking-list"></div>
     `

@@ -22,6 +22,8 @@ export interface ControlsCallbacks {
   readonly onHelp: () => void
 }
 
+const isMobile = () => window.screen.width < 768
+
 export class Controls {
   private readonly container: HTMLElement
   private readonly callbacks: ControlsCallbacks
@@ -41,11 +43,11 @@ export class Controls {
   /** Update mute button visual state. */
   setMuted(muted: boolean): void {
     if (muted) {
-      this.muteBtn.textContent = 'Unmute (Space)'
+      this.muteBtn.textContent = isMobile() ? 'Unmute' : 'Unmute (Space)'
       this.muteBtn.classList.add('muted')
       this.muteBtn.setAttribute('aria-pressed', 'true')
     } else {
-      this.muteBtn.textContent = 'Mute (Space)'
+      this.muteBtn.textContent = isMobile() ? 'Mute' : 'Mute (Space)'
       this.muteBtn.classList.remove('muted')
       this.muteBtn.setAttribute('aria-pressed', 'false')
     }
@@ -78,7 +80,7 @@ export class Controls {
     this.muteBtn = document.createElement('button')
     this.muteBtn.type = 'button'
     this.muteBtn.className = 'dock-btn'
-    this.muteBtn.textContent = 'Mute (Space)'
+    this.muteBtn.textContent = isMobile() ? 'Mute' : 'Mute (Space)'
     this.muteBtn.setAttribute('aria-label', 'Mute or unmute audio')
     this.muteBtn.setAttribute('aria-pressed', 'false')
     this.muteBtn.addEventListener('click', () => this.callbacks.onMuteToggle())
@@ -128,7 +130,7 @@ export class Controls {
     const clearBtn = document.createElement('button')
     clearBtn.type = 'button'
     clearBtn.className = 'dock-btn'
-    clearBtn.textContent = 'Clear (R)'
+    clearBtn.textContent = isMobile() ? 'Clear' : 'Clear (R)'
     clearBtn.setAttribute('aria-label', 'Clear all strings')
     clearBtn.addEventListener('click', () => this.callbacks.onClear())
     this.container.appendChild(clearBtn)
@@ -137,7 +139,7 @@ export class Controls {
     const undoBtn = document.createElement('button')
     undoBtn.type = 'button'
     undoBtn.className = 'dock-btn'
-    undoBtn.textContent = 'Undo (U)'
+    undoBtn.textContent = isMobile() ? 'Undo' : 'Undo (U)'
     undoBtn.setAttribute('aria-label', 'Undo last string')
     undoBtn.addEventListener('click', () => this.callbacks.onUndo())
     this.container.appendChild(undoBtn)
@@ -146,7 +148,7 @@ export class Controls {
     const hudBtn = document.createElement('button')
     hudBtn.type = 'button'
     hudBtn.className = 'dock-btn'
-    hudBtn.textContent = 'HUD (H)'
+    hudBtn.textContent = isMobile() ? 'HUD' : 'HUD (H)'
     hudBtn.setAttribute('aria-label', 'Toggle HUD visibility')
     hudBtn.addEventListener('click', () => this.callbacks.onToggleHUD())
     this.container.appendChild(hudBtn)
@@ -155,7 +157,7 @@ export class Controls {
     this.themeBtn = document.createElement('button')
     this.themeBtn.type = 'button'
     this.themeBtn.className = 'dock-btn'
-    this.themeBtn.textContent = 'Theme: Cyan (1)'
+    this.themeBtn.textContent = isMobile() ? 'Theme' : 'Theme: Cyan (1)'
     this.themeBtn.setAttribute('aria-label', 'Cycle theme: Cyan, Amber, Violet')
     this.themeBtn.addEventListener('click', () => this.callbacks.onThemeChange('next'))
     this.container.appendChild(this.themeBtn)
@@ -164,7 +166,7 @@ export class Controls {
     const fsBtn = document.createElement('button')
     fsBtn.type = 'button'
     fsBtn.className = 'dock-btn'
-    fsBtn.textContent = 'Fullscreen (F)'
+    fsBtn.textContent = isMobile() ? 'Fullscreen' : 'Fullscreen (F)'
     fsBtn.setAttribute('aria-label', 'Toggle fullscreen')
     fsBtn.addEventListener('click', () => this.callbacks.onFullscreen())
     this.container.appendChild(fsBtn)
@@ -184,7 +186,7 @@ export class Controls {
     const helpBtn = document.createElement('button')
     helpBtn.type = 'button'
     helpBtn.className = 'dock-btn'
-    helpBtn.textContent = 'Help'
+    helpBtn.textContent = isMobile() ? 'Help' : 'Help'
     helpBtn.setAttribute('aria-label', 'Reopen onboarding')
     helpBtn.addEventListener('click', () => this.callbacks.onHelp())
     this.container.appendChild(helpBtn)
@@ -192,9 +194,9 @@ export class Controls {
 
   setThemeLabel(theme: string): void {
     const labels: Record<string, string> = {
-      cyan: 'Theme: Cyan (1)',
-      amber: 'Theme: Amber (2)',
-      violet: 'Theme: Violet (3)',
+      cyan: isMobile() ? 'Theme' : 'Theme: Cyan (1)',
+      amber: isMobile() ? 'Theme' : 'Theme: Amber (2)',
+      violet: isMobile() ? 'Theme' : 'Theme: Violet (3)',
     }
     this.themeBtn.textContent = labels[theme] ?? `Theme: ${theme}`
   }

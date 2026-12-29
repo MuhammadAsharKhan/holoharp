@@ -439,14 +439,10 @@ export async function startApp(demo: boolean): Promise<void> {
   // (demo mode has no camera at all).
   mapping = createCoverFitMapping(canvas.width, canvas.height, 1280, 720)
 
-  // Unlock audio from this same user gesture before starting the camera.
-  try {
-    await initAudio()
-  } catch {
-    // Audio will unlock on the first interaction inside the app instead.
-  }
-
-  // Start camera (skipped entirely in demo mode — no camera, no permission prompt).
+  // Start camera FIRST (skipped entirely in demo mode — no camera, no
+  // permission prompt). Starting getUserMedia immediately on the Launch click
+  // means the camera is not blocked behind audio context unlock.
+  let cameraReady = false
   if (!demo) {
     // Secure-context + API diagnostics (required on iOS/Android: camera only
     // works over HTTPS or localhost). Only gate when isSecureContext is
@@ -470,6 +466,7 @@ export async function startApp(demo: boolean): Promise<void> {
     try {
       stream = await startCamera(video)
       cameraState = 'active'
+      cameraReady = true
       console.log(`[HoloHarp] Camera started: ${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState}`)
       // Remap to the camera's actual resolution once it is known.
       mapping = createCoverFitMapping(
@@ -487,6 +484,43 @@ export async function startApp(demo: boolean): Promise<void> {
       console.error('[HoloHarp] Camera error:', message)
       return
     }
+
+    // 3s readyState stall watcher: if the video feed hasn't reached
+    // readyState >= 2 within 3 seconds, show an error banner with a
+    // "Use Demo Mode" fallback so the user is never stuck on a black screen.
+    const stallWatcher = setTimeout(() => {
+      if (!cameraReady || video.readyState >= 2) return
+      cameraReady = false
+      cameraState = 'error'
+      showError(
+        errorBanner,
+        'Camera feed is not ready. Autoplay may have been blocked by the browser.',
+        'Use Demo Mode',
+        () => {
+          enableDemoMode()
+        },
+      )
+      console.error('[HoloHarp] Camera readyState stall: readyState=' + video.readyState)
+    }, 3000)
+
+    const clearWatcher = (): void => {
+      clearTimeout(stallWatcher)
+      video.removeEventListener('loadedmetadata', onReady)
+      video.removeEventListener('canplay', onReady)
+    }
+    const onReady = (): void => {
+      if (video.readyState >= 2) clearWatcher()
+    }
+    video.addEventListener('loadedmetadata', onReady, { once: true })
+    video.addEventListener('canplay', onReady, { once: true })
+  }
+
+  // Unlock audio from this same user gesture. Audio no longer blocks camera
+  // startup — it initializes in parallel and resumes on first in-app gesture.
+  try {
+    await initAudio()
+  } catch {
+    // Audio will unlock on the first interaction inside the app instead.
   }
 
   // Initialize hand tracker

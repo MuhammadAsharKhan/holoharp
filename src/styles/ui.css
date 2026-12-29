@@ -68,7 +68,35 @@ canvas#main-canvas {
 .top-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  min-height: 36px;
+  min-width: 36px;
+  border: 1px solid rgba(103, 232, 249, 0.35);
+  border-radius: 10px;
+  background: rgba(12, 20, 38, 0.6);
+  color: var(--text, #e7ecf7);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent, #67e8f9);
+  outline-offset: 2px;
+}
+
+.icon-btn:hover {
+  border-color: var(--accent, #67e8f9);
+  background: rgba(12, 20, 38, 0.9);
 }
 
 /* ---- Badge ---- */

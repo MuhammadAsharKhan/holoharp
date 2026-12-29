@@ -54,7 +54,32 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
   video.setAttribute('muted', '');
   video.setAttribute('autoplay', '');
 
-  await video.play();
+  // Play the video. On mobile, autoplay can be rejected even from a user
+  // gesture; if so, retry on the next touch/click so the camera feed starts.
+  try {
+    await video.play();
+  } catch {
+    await new Promise<void>((resolve, reject) => {
+      const onTouch = async (): Promise<void> => {
+        try {
+          await video.play();
+          video.removeEventListener('touchstart', onTouch);
+          video.removeEventListener('click', onTouch);
+          resolve();
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      };
+      video.addEventListener('touchstart', onTouch, { once: true, passive: false });
+      video.addEventListener('click', onTouch, { once: true });
+      // Fallback: never hang forever if the user never touches again.
+      setTimeout(() => {
+        video.removeEventListener('touchstart', onTouch);
+        video.removeEventListener('click', onTouch);
+        reject(new Error('video.play() could not complete — try tapping the screen.'));
+      }, 5000);
+    });
+  }
 
   // Wait for loadedmetadata so videoWidth/videoHeight are populated before
   // the render loop reads them. Without this, the canvas can be cleared on
