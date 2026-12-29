@@ -9,25 +9,28 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
     throw makeCameraError('unsupported', 'This browser does not support webcam access. Open HoloHarp in a modern browser over HTTPS or localhost.');
   }
 
-  try {
-    // Lower resolution on small screens keeps the decode + track pipeline light
-    // on phones, which reduces camera lag. 'ideal' is a hint — the browser may
-    // still pick something close, so this is a soft cap, not a hard limit.
-    const isSmallScreen = window.screen.width < 768;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: isSmallScreen ? 640 : 1280 },
-        height: { ideal: isSmallScreen ? 480 : 720 },
-        frameRate: { ideal: 30 },
-        facingMode: 'user',
-      },
-      audio: false,
-    });
-    video.srcObject = stream;
-    await video.play();
-    return stream;
-  } catch (error) {
-    const name = error instanceof DOMException ? error.name : '';
+  // Try front-facing ('user') first, fall back to any available camera.
+  const constraints = [
+    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user', audio: false } },
+    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'environment', audio: false } },
+    { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, audio: false } },
+  ] as const;
+
+  let stream: MediaStream | null = null;
+  let lastError: Error | null = null;
+
+  for (const constraint of constraints) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraint);
+      break;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      continue;
+    }
+  }
+
+  if (!stream) {
+    const name = lastError instanceof DOMException ? lastError.name : '';
     if (name === 'NotAllowedError' || name === 'SecurityError') {
       throw makeCameraError('permission', 'Camera permission was denied. Allow camera access in your browser settings, then reload.');
     }
@@ -37,8 +40,28 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
     if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
       throw makeCameraError('busy', 'The camera could not start. It may be in use by another app; close that app and try again.');
     }
-    throw makeCameraError('unknown', 'The camera could not be started. Check your device and browser permissions, then try again.');
+    throw makeCameraError('unknown', lastError?.message ?? 'The camera could not be started. Check your device and browser permissions, then try again.');
   }
+
+  video.srcObject = stream;
+  await video.play();
+
+  // Wait for loadedmetadata so videoWidth/videoHeight are populated before
+  // the render loop reads them. Without this, the canvas can be cleared on
+  // the first frames because video.videoWidth is still 0.
+  if (video.readyState < 2) {
+    await new Promise<void>((resolve) => {
+      const onLoaded = (): void => {
+        video.removeEventListener('loadedmetadata', onLoaded);
+        resolve();
+      };
+      video.addEventListener('loadedmetadata', onLoaded, { once: true });
+      // Fallback timeout in case the event never fires.
+      setTimeout(resolve, 2000);
+    });
+  }
+
+  return stream;
 }
 
 function makeCameraError(kind: CameraErrorKind, message: string): CameraError {

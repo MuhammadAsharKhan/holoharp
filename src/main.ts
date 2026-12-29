@@ -14,8 +14,10 @@ import { THEMES, loadTheme, saveTheme, cycleTheme, themeColors, type Theme } fro
 import { PerfGuard, guardVisibility, isVisibilityPaused, setVisibilityResume } from './render/perfGuard';
 import { ClipRecorder } from './ui/recorder';
 import { DemoMode } from './ui/demoMode';
+import { Landing, type LandingCallbacks } from './landing/landing';
 import './styles/theme.css';
 import './styles/ui.css';
+import './styles/landing.css';
 
 const APP_HTML = `
 <canvas id="main-canvas" aria-label="Mirrored webcam with hand tracking and string overlay"></canvas>
@@ -30,6 +32,7 @@ const APP_HTML = `
     </div>
   </div>
   <div class="top-right">
+    <button id="exit-btn" class="icon-btn" aria-label="Home / Exit instrument">← Home</button>
     <button id="help-btn" class="icon-btn" aria-label="Help / Onboarding">?</button>
     <div id="record-indicator" class="record-indicator" role="status" aria-live="polite" hidden>
       <span class="record-dot" aria-hidden="true"></span>
@@ -75,8 +78,8 @@ let canvas: HTMLCanvasElement
 let ctx: CanvasRenderingContext2D
 let video: HTMLVideoElement
 let mapping: ReturnType<typeof createCoverFitMapping>
-let tracker: HandTracker
-let resizeObserver: ResizeObserver
+let tracker: HandTracker | null = null
+let resizeObserver: ResizeObserver | null = null
 let engine: StringCreationEngine | null = null
 let renderer: Renderer | null = null
 
@@ -91,7 +94,6 @@ let perfGuard: PerfGuard | null = null
 let recorder: ClipRecorder | null = null
 let demoMode: DemoMode | null = null
 let isRecording = false
-let disposeVisibility: (() => void) | null = null
 
 // Runtime state for HUD instrumentation
 let cameraState: 'starting' | 'active' | 'error' | 'unsupported' = 'starting'
@@ -113,8 +115,9 @@ function applyTheme(theme: Theme): void {
 }
 
 // Keyboard shortcuts: U = undo, R = clear, Space = mute, H = toggle HUD,
-// 1/2/3 = themes, F = fullscreen
+// 1/2/3 = themes, F = fullscreen. Only active while the instrument view is open.
 const handleKeyboard = (e: KeyboardEvent): void => {
+  if (view !== 'app') return
   if (e.key === ' ') {
     e.preventDefault()
     const eng = ensureAudioEngine()
@@ -186,7 +189,9 @@ function enableDemoMode(): void {
   renderer?.setTrackingEnabled(false)
   // Stop camera + tracker to release the device in demo mode.
   void stopCamera(stream)
+  stream = null
   tracker?.close()
+  tracker = null
 }
 
 
@@ -233,19 +238,66 @@ function schedule(step: (now: number) => void): void {
 }
 
 function cancelScheduled(): void {
+  scheduled = false
   if (animationFrameId !== 0) {
     window.cancelAnimationFrame(animationFrameId)
     animationFrameId = 0
   }
 }
 
+/** DPR-aware canvas sizing. Runs only while the app view is mounted. */
+function applySize(): void {
+  const rawDpr = Math.max(1, window.devicePixelRatio || 1)
+  const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
+  const width = Math.max(1, Math.round(canvas.clientWidth * dpr))
+  const height = Math.max(1, Math.round(canvas.clientHeight * dpr))
+  if (canvas.width !== width) canvas.width = width
+  if (canvas.height !== height) canvas.height = height
+}
+
+/** Resume the audio context on first user gesture inside the app view. */
+const startAudioOnce = (): void => {
+  void initAudio()
+  window.removeEventListener('click', startAudioOnce)
+  window.removeEventListener('keydown', startAudioOnce)
+  window.removeEventListener('touchstart', startAudioOnce)
+}
+
 // Pinch state tracking for live-tracking events.
 let prevPinchStates: boolean[] = []
 
-// --- Main entry point ---
+// View state: 'landing' shows the landing page; 'app' shows the instrument.
+export type View = 'landing' | 'app'
+export let view: View = 'landing'
 
-async function main(): Promise<void> {
-  document.body.insertAdjacentHTML('afterbegin', APP_HTML)
+// Landing page instance (mounted only while view === 'landing').
+let landing: Landing | null = null
+
+export function startLanding(): void {
+  view = 'landing'
+  location.hash = '#landing'
+  const app = document.getElementById('app')!
+  app.innerHTML = ''
+  landing = new Landing(app, {
+    onLaunch: () => { void startApp(false) },
+    onDemoMode: () => { void startApp(true) },
+  })
+  landing.mount()
+}
+
+/** Enter the instrument view. Camera + audio + tracker start lazily here — the
+ *  Launch / Demo Mode click is the valid user gesture for getUserMedia and
+ *  AudioContext.resume. Nothing is initialized on landing-page load. */
+export async function startApp(demo: boolean): Promise<void> {
+  view = 'app'
+  location.hash = '#app'
+
+  // Tear down the landing page (stops the ambient preview).
+  landing?.unmount()
+  landing = null
+
+  const app = document.getElementById('app')!
+  app.innerHTML = APP_HTML
 
   canvas = document.getElementById('main-canvas') as HTMLCanvasElement
   video = document.getElementById('webcam') as HTMLVideoElement
@@ -372,42 +424,46 @@ async function main(): Promise<void> {
   })
 
   // --- Resize handling (DPR-aware canvas sizing) ---
-  const applySize = (): void => {
-    const rawDpr = Math.max(1, window.devicePixelRatio || 1)
-    const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
-    const width = Math.max(1, Math.round(canvas.clientWidth * dpr))
-    const height = Math.max(1, Math.round(canvas.clientHeight * dpr))
-    if (canvas.width !== width) canvas.width = width
-    if (canvas.height !== height) canvas.height = height
-  }
   resizeObserver = new ResizeObserver(applySize)
   resizeObserver.observe(canvas)
   window.addEventListener('resize', applySize, { passive: true })
   applySize()
 
-  // Start camera
-  stream = null
+  // Mapping: defaults to 1280x720 until the camera reports real dimensions
+  // (demo mode has no camera at all).
+  mapping = createCoverFitMapping(canvas.width, canvas.height, 1280, 720)
+
+  // Unlock audio from this same user gesture before starting the camera.
   try {
-    stream = await startCamera(video)
-    cameraState = 'active'
-    console.log(`[HoloHarp] Camera started: ${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState}`)
-  } catch (error) {
-    cameraState = 'error'
-    const message = error instanceof Error ? error.message : 'Camera startup failed.'
-    showError(errorBanner, message, 'Try Demo Mode', () => {
-      enableDemoMode()
-    })
-    console.error('[HoloHarp] Camera error:', message)
-    return
+    await initAudio()
+  } catch {
+    // Audio will unlock on the first interaction inside the app instead.
   }
 
-  // Initialize mapping
-  mapping = createCoverFitMapping(
-    canvas.width,
-    canvas.height,
-    video.videoWidth || 1280,
-    video.videoHeight || 720
-  )
+  // Start camera (skipped entirely in demo mode — no camera, no permission prompt).
+  if (!demo) {
+    stream = null
+    try {
+      stream = await startCamera(video)
+      cameraState = 'active'
+      console.log(`[HoloHarp] Camera started: ${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState}`)
+      // Remap to the camera's actual resolution once it is known.
+      mapping = createCoverFitMapping(
+        canvas.width,
+        canvas.height,
+        video.videoWidth || 1280,
+        video.videoHeight || 720
+      )
+    } catch (error) {
+      cameraState = 'error'
+      const message = error instanceof Error ? error.message : 'Camera startup failed.'
+      showError(errorBanner, message, 'Try Demo Mode', () => {
+        enableDemoMode()
+      })
+      console.error('[HoloHarp] Camera error:', message)
+      return
+    }
+  }
 
   // Initialize hand tracker
   try {
@@ -416,6 +472,7 @@ async function main(): Promise<void> {
     console.log(`[HoloHarp] Hand tracker ready: delegate=${trackerState}, model=https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`)
   } catch (error) {
     stopCamera(stream)
+    stream = null
     const message = error instanceof Error ? error.message : 'Hand tracking failed to initialize.'
     showError(errorBanner, 'Hand tracking failed to initialize: ' + message)
     console.error('[HoloHarp] Tracker error:', message)
@@ -471,7 +528,7 @@ async function main(): Promise<void> {
   })
 
   // Initialize the Phase 4 renderer
-  renderer = new Renderer(ctx, video, tracker, engine, mapping, (snapshot, nowMs) => {
+  renderer = new Renderer(ctx, video, tracker!, engine, mapping, (snapshot, nowMs) => {
     if (hud) hud.update(snapshot, nowMs)
   })
 
@@ -492,6 +549,11 @@ async function main(): Promise<void> {
   // Apply theme
   applyTheme(loadTheme())
 
+  // Exit / Home button: cleanly tear down the app and return to the landing page.
+  document.getElementById('exit-btn')!.addEventListener('click', () => {
+    void stopApp()
+  })
+
   // Start render loop
   const step = (now: number): void => {
     scheduled = false
@@ -504,7 +566,9 @@ async function main(): Promise<void> {
     if (demoMode?.getEnabled()) {
       demoMode.tick(now)
     }
-    if (video.readyState >= 2 && video.videoWidth > 0 && renderer !== null && engine !== null) {
+    if (renderer !== null && engine !== null) {
+      // renderer.render draws fixed strings even without a camera (demo mode);
+      // it gates tracking + gesture updates internally on video readiness.
       renderer.render(now, lastEvent)
 
       // Phase 6: feed measured FPS into the perf guard.
@@ -517,25 +581,27 @@ async function main(): Promise<void> {
         hud.setReadyState(video.readyState)
       }
 
-      // Pinch event detection for live tracking.
-      const tracked = tracker.trackedHands
-      const count = tracker.count
-      const pinchStates: boolean[] = []
-      for (let i = 0; i < count; i += 1) {
-        pinchStates.push(tracked[i]!.pinch.isPinching)
-      }
-      for (let i = 0; i < pinchStates.length; i += 1) {
-        if (pinchStates[i] && !prevPinchStates[i]) {
-          const ratio = tracked[i]!.pinch.ratio
-          const text = Number.isFinite(ratio) ? formatPinchEvent(ratio) : 'pinch gap —'
-          hud?.addEvent({
-            type: 'pinch',
-            text,
-            now,
-          })
+      // Pinch event detection for live tracking (camera only).
+      if (tracker) {
+        const tracked = tracker.trackedHands
+        const count = tracker.count
+        const pinchStates: boolean[] = []
+        for (let i = 0; i < count; i += 1) {
+          pinchStates.push(tracked[i]!.pinch.isPinching)
         }
+        for (let i = 0; i < pinchStates.length; i += 1) {
+          if (pinchStates[i] && !prevPinchStates[i]) {
+            const ratio = tracked[i]!.pinch.ratio
+            const text = Number.isFinite(ratio) ? formatPinchEvent(ratio) : 'pinch gap —'
+            hud?.addEvent({
+              type: 'pinch',
+              text,
+              now,
+            })
+          }
+        }
+        prevPinchStates = pinchStates
       }
-      prevPinchStates = pinchStates
     } else {
       ctx.clearRect(0, 0, canvas.width, canvas.height)
     }
@@ -551,22 +617,83 @@ async function main(): Promise<void> {
 
   // Initialize audio on first user gesture (browser requirement).
   // Mobile browsers resume on touchstart; desktop on click/keydown.
-  const startAudioOnce = (): void => {
-    void initAudio()
-    window.removeEventListener('click', startAudioOnce)
-    window.removeEventListener('keydown', startAudioOnce)
-    window.removeEventListener('touchstart', startAudioOnce)
-  }
   window.addEventListener('click', startAudioOnce, { once: false })
   window.addEventListener('keydown', startAudioOnce, { once: false })
   window.addEventListener('touchstart', startAudioOnce, { once: false, passive: true })
 
-  // Clean up audio on page unload
-  window.addEventListener('beforeunload', () => {
-    cancelScheduled()
-    audioEngine?.dispose()
-    tracker?.close()
-  })
+  // Phase 6 demo mode: pointer/touch + keyboard, no camera.
+  if (demo) {
+    enableDemoMode()
+  }
+
+  history.replaceState(null, '', '#app')
+}
+
+/** Leave the instrument view: stop camera tracks, stop the recorder, suspend
+ *  audio, disconnect the render loop, reset strings, and return to the landing
+ *  page without a full page reload. */
+export async function stopApp(): Promise<void> {
+  view = 'landing'
+  location.hash = '#landing'
+
+  // 1. Stop the render loop.
+  cancelScheduled()
+
+  // 2. Stop the recorder if active.
+  if (recorder && isRecording) {
+    try {
+      await recorder.stop()
+    } catch {
+      // Ignore teardown errors.
+    }
+  }
+  recorder = null
+  isRecording = false
+  const recordIndicator = document.getElementById('record-indicator')
+  recordIndicator?.setAttribute('hidden', 'true')
+
+  // 3. Disable demo mode (removes pointer listeners + frame pump).
+  demoMode?.disable()
+  demoMode = null
+
+  // 4. Stop camera tracks + close the hand tracker (releases the device).
+  void stopCamera(stream)
+  stream = null
+  tracker?.close()
+  tracker = null
+
+  // 5. Reset strings.
+  engine?.clearStrings()
+  engine = null
+  renderer = null
+
+  // 6. Suspend the audio context (resumed again on next launch).
+  try {
+    await audioEngine?.suspend()
+  } catch {
+    // Ignore teardown errors.
+  }
+
+  // 7. Remove one-shot audio gesture listeners.
+  window.removeEventListener('click', startAudioOnce)
+  window.removeEventListener('keydown', startAudioOnce)
+  window.removeEventListener('touchstart', startAudioOnce)
+
+  // 8. Resize observer.
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  window.removeEventListener('resize', applySize)
+
+  // 9. Remove app DOM and remount the landing page.
+  const app = document.getElementById('app')!
+  app.innerHTML = ''
+  hud = null
+  scaleStrip = null
+  controls = null
+  onboarding = null
+  perfGuard = null
+
+  startLanding()
 }
 
 // Helper: show error banner
@@ -592,7 +719,12 @@ function showError(container: HTMLElement, message: string, actionLabel?: string
   }
 }
 
-// Entry point
+// Entry point: landing page first; app only after Launch / Demo Mode click
+// (or when returning to an app view via the #app hash).
 ;(function () {
-  void main()
+  if (location.hash === '#app') {
+    void startApp(false)
+  } else {
+    startLanding()
+  }
 })()

@@ -360,6 +360,14 @@ export class AudioEngine {
     this.voices.clear()
   }
 
+  /** Suspend the audio context (e.g. when leaving the instrument view). */
+  async suspend(): Promise<void> {
+    this.stopAllVoices()
+    if (this.audioContext.state === 'running') {
+      await this.audioContext.suspend()
+    }
+  }
+
   /** Mute or unmute audio output. */
   setMuted(muted: boolean): void {
     this.muted = muted
