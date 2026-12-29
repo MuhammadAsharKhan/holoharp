@@ -81,7 +81,7 @@ export class AmbientPreview {
         y: 0,
         length: this.height * (0.55 + 0.3 * Math.sin(i)),
         angle: (0.05 + 0.03 * i) * (i % 2 === 0 ? 1 : -1),
-        hue: 180 + i * 40, // cyan → violet → amber range
+        hue: 20 + i * 25, // warm muted: terracotta -> amber -> ochre range
         pulseSpeed: 0.8 + 0.4 * Math.sin(i),
         pulseOffset: i * 1.5,
       })
@@ -159,7 +159,7 @@ export class AmbientPreview {
     for (const p of this.particles) {
       const lifeRatio = p.life / p.maxLife
       const alpha = 0.05 + 0.1 * lifeRatio
-      ctx.fillStyle = hsl(200, 80, 70)
+      ctx.fillStyle = hsl(35, 60, 55)
       ctx.globalAlpha = alpha
       ctx.beginPath()
       ctx.arc(p.x, p.y, 1.5, 0, Math.PI * 2)

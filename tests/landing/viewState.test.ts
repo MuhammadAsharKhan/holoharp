@@ -349,9 +349,9 @@ describe('Landing module', () => {
     landing.mount()
 
     expect(container.innerHTML).toContain('HoloHarp')
-    expect(container.innerHTML).toContain('Interactive Manual')
-    expect(container.innerHTML).toContain('Launch Instrument')
-    expect(container.innerHTML).toContain('Try Demo Mode')
+    expect(container.innerHTML).toContain('How to play')
+    expect(container.innerHTML).toContain('Launch instrument')
+    expect(container.innerHTML).toContain('Try without camera')
 
     const launch = container.querySelector('[data-action="launch"]')!
     const demo = container.querySelector('[data-action="demo"]')!
