@@ -378,6 +378,16 @@ export class AudioEngine {
     this.reverbSend.gain.value = Math.max(0, Math.min(1, value))
   }
 
+  /** Create/return a MediaStreamAudioDestinationNode for recording. */
+  private audioDestination: MediaStreamAudioDestinationNode | null = null
+  get audioDestinationStream(): MediaStream {
+    if (!this.audioDestination) {
+      this.audioDestination = this.audioContext.createMediaStreamDestination()
+      this.masterGain.connect(this.audioDestination)
+    }
+    return this.audioDestination.stream
+  }
+
   /** Get the number of currently active voices. */
   get activeVoiceCount(): number {
     return this.voices.size

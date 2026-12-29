@@ -55,6 +55,20 @@ export class Controls {
     this.recordBtn.style.display = visible ? '' : 'none'
   }
 
+  /** Set the record button active (recording) visual state. */
+  setRecordActive(active: boolean): void {
+    if (!this.recordBtn) return
+    if (active) {
+      this.recordBtn.classList.add('recording')
+      this.recordBtn.setAttribute('aria-pressed', 'true')
+      this.recordBtn.textContent = 'Stop'
+    } else {
+      this.recordBtn.classList.remove('recording')
+      this.recordBtn.setAttribute('aria-pressed', 'false')
+      this.recordBtn.textContent = 'Record'
+    }
+  }
+
   private render(): void {
     this.container.innerHTML = ''
 

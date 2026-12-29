@@ -11,6 +11,9 @@ import { Onboarding } from './ui/onboarding';
 import { Controls } from './ui/controls';
 import { formatPluckEvent, formatStringCreatedEvent, formatPinchEvent } from './render/telemetry';
 import { THEMES, loadTheme, saveTheme, cycleTheme, themeColors, type Theme } from './ui/theme';
+import { PerfGuard, guardVisibility, isVisibilityPaused, setVisibilityResume } from './render/perfGuard';
+import { ClipRecorder } from './ui/recorder';
+import { DemoMode } from './ui/demoMode';
 import './styles/theme.css';
 import './styles/ui.css';
 
@@ -28,6 +31,10 @@ const APP_HTML = `
   </div>
   <div class="top-right">
     <button id="help-btn" class="icon-btn" aria-label="Help / Onboarding">?</button>
+    <div id="record-indicator" class="record-indicator" role="status" aria-live="polite" hidden>
+      <span class="record-dot" aria-hidden="true"></span>
+      <span id="record-timer">0:00</span>
+    </div>
   </div>
 </header>
 
@@ -79,9 +86,19 @@ let scaleStrip: ScaleStrip | null = null
 let controls: Controls | null = null
 let onboarding: Onboarding | null = null
 
+// Phase 6 modules
+let perfGuard: PerfGuard | null = null
+let recorder: ClipRecorder | null = null
+let demoMode: DemoMode | null = null
+let isRecording = false
+let disposeVisibility: (() => void) | null = null
+
 // Runtime state for HUD instrumentation
 let cameraState: 'starting' | 'active' | 'error' | 'unsupported' = 'starting'
 let trackerState: 'gpu' | 'cpu' | 'unknown' | 'not-ready' = 'unknown'
+
+// Camera stream (module scope so demo mode can release it).
+let stream: MediaStream | null = null
 
 // Theme
 let currentTheme: Theme = loadTheme()
@@ -119,9 +136,18 @@ const handleKeyboard = (e: KeyboardEvent): void => {
       }
     }
   } else if (e.key === '1' || e.key === '2' || e.key === '3') {
-    const theme = THEMES[parseInt(e.key, 10) - 1]!
-    saveTheme(theme)
-    applyTheme(theme)
+    // In demo mode, keys 1-8 play notes directly.
+    if (demoMode?.getEnabled()) {
+      void playDemoNote(parseInt(e.key, 10) - 1)
+    } else {
+      const theme = THEMES[parseInt(e.key, 10) - 1]!
+      saveTheme(theme)
+      applyTheme(theme)
+    }
+  } else if (e.key >= '4' && e.key <= '8') {
+    if (demoMode?.getEnabled()) {
+      void playDemoNote(parseInt(e.key, 10) - 1)
+    }
   } else if (e.key === 'F' || e.key === 'f') {
     toggleFullscreen()
   }
@@ -137,9 +163,55 @@ function toggleFullscreen(): void {
   }
 }
 
+/** Phase 6: switch to pointer/demo mode when the camera is unavailable. */
+function enableDemoMode(): void {
+  if (!engine || !hud || !scaleStrip) return
+  const errorBanner = document.getElementById('error-banner')!
+  errorBanner.hidden = true
+  demoMode = new DemoMode(canvas, engine, hud, scaleStrip, {
+    onEnabled: () => {
+      // Recording needs camera + audio, hide the record button in demo mode.
+      controls?.setRecordVisible(false)
+      hud?.addEvent({
+        type: 'pluck',
+        text: 'demo mode → drag two fingers to create a string, keys 1-8 to play',
+        now: performance.now(),
+      })
+    },
+    onDisabled: () => {
+      controls?.setRecordVisible(true)
+    },
+  })
+  demoMode.enable()
+  renderer?.setTrackingEnabled(false)
+  // Stop camera + tracker to release the device in demo mode.
+  void stopCamera(stream)
+  tracker?.close()
+}
+
+
 function updateAudioTelemetry(): void {
   if (!audioEngine || !hud) return
   hud.setAudioStatus({ muted: audioEngine.isMuted, voiceCount: audioEngine.activeVoiceCount })
+}
+
+/** Phase 6: play a scale note from demo mode (keyboard or future UI). */
+async function playDemoNote(noteIndex: number): Promise<void> {
+  try {
+    const eng = ensureAudioEngine()
+    if (eng.isSuspended) {
+      void eng.resume()
+    }
+    eng.playNote(noteIndex, 1.0, 1.0, 0)
+    scaleStrip?.setActive(noteIndex)
+    hud?.addEvent({
+      type: 'pluck',
+      text: `key  →  play ${NOTES[noteIndex]!.name}`,
+      now: performance.now(),
+    })
+  } catch {
+    // Audio not ready yet
+  }
 }
 
 // Render loop scheduler: requestVideoFrameCallback (video-synced) with rAF fallback.
@@ -250,7 +322,39 @@ async function main(): Promise<void> {
     },
     onFullscreen: toggleFullscreen,
     onRecord: () => {
-      // Phase 6 — record button starts disabled/hidden
+      if (!audioEngine) {
+        void initAudio()
+      }
+      const eng = ensureAudioEngine()
+      if (!recorder) {
+        recorder = new ClipRecorder(canvas, eng.audioDestinationStream)
+        recorder.setStatusListener((status) => {
+          const indicator = document.getElementById('record-indicator')
+          const timer = document.getElementById('record-timer')
+          if (status.state === 'recording') {
+            indicator?.removeAttribute('hidden')
+            isRecording = true
+            controls?.setRecordVisible(true)
+            controls?.setRecordActive(true)
+            timer!.textContent = '0:00'
+          } else if (status.state === 'processing') {
+            timer!.textContent = 'processing…'
+          } else if (status.state === 'idle') {
+            indicator?.setAttribute('hidden', 'true')
+            isRecording = false
+            controls?.setRecordActive(false)
+            if (status.blobUrl) {
+              timer!.textContent = 'saved'
+              setTimeout(() => { timer!.textContent = '0:00' }, 1500)
+            }
+          }
+        })
+      }
+      if (isRecording) {
+        void recorder.stop()
+      } else {
+        void recorder.start()
+      }
     },
     onHelp: () => {
       onboarding?.reopen()
@@ -282,7 +386,7 @@ async function main(): Promise<void> {
   applySize()
 
   // Start camera
-  let stream: MediaStream | null = null
+  stream = null
   try {
     stream = await startCamera(video)
     cameraState = 'active'
@@ -290,7 +394,9 @@ async function main(): Promise<void> {
   } catch (error) {
     cameraState = 'error'
     const message = error instanceof Error ? error.message : 'Camera startup failed.'
-    showError(errorBanner, message)
+    showError(errorBanner, message, 'Try Demo Mode', () => {
+      enableDemoMode()
+    })
     console.error('[HoloHarp] Camera error:', message)
     return
   }
@@ -369,14 +475,40 @@ async function main(): Promise<void> {
     if (hud) hud.update(snapshot, nowMs)
   })
 
+  // Phase 6: performance guard — degrades particle cap / bloom res when FPS < 45.
+  perfGuard = new PerfGuard()
+  perfGuard.setOnChange((q) => {
+    renderer?.setParticleCap(perfGuard!.getParticleCap())
+    renderer?.setBloomDprFactor(perfGuard!.getBloomDprFactor())
+    hud?.addEvent({
+      type: 'pluck',
+      text: `performance → quality ${q}`,
+      now: performance.now(),
+    })
+  })
+  renderer.setParticleCap(perfGuard.getParticleCap())
+  renderer.setBloomDprFactor(perfGuard.getBloomDprFactor())
+
   // Apply theme
   applyTheme(loadTheme())
 
   // Start render loop
   const step = (now: number): void => {
     scheduled = false
+    // Pause rendering while the tab is hidden (visibility API).
+    if (isVisibilityPaused()) {
+      schedule(step)
+      return
+    }
+    // Phase 6: in demo mode, pump pointer-driven gesture input each frame.
+    if (demoMode?.getEnabled()) {
+      demoMode.tick(now)
+    }
     if (video.readyState >= 2 && video.videoWidth > 0 && renderer !== null && engine !== null) {
       renderer.render(now, lastEvent)
+
+      // Phase 6: feed measured FPS into the perf guard.
+      perfGuard?.tick(renderer.getFps(), now)
 
       // Update instrumentation-only HUD fields via the HUD class.
       if (hud) {
@@ -411,6 +543,9 @@ async function main(): Promise<void> {
   }
   schedule(step)
 
+  // Resume the render loop when the tab becomes visible again.
+  setVisibilityResume(() => schedule(step))
+
   // Show onboarding if needed (after camera is active).
   onboarding?.showIfNeeded()
 
@@ -435,7 +570,7 @@ async function main(): Promise<void> {
 }
 
 // Helper: show error banner
-function showError(container: HTMLElement, message: string): void {
+function showError(container: HTMLElement, message: string, actionLabel?: string, onAction?: () => void): void {
   container.classList.add('startup-error')
   container.hidden = false
   container.replaceChildren()
@@ -444,6 +579,17 @@ function showError(container: HTMLElement, message: string): void {
   const detail = document.createElement('p')
   detail.textContent = message
   container.append(title, detail)
+  if (actionLabel && onAction) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'dock-btn'
+    btn.textContent = actionLabel
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation()
+      onAction()
+    })
+    container.appendChild(btn)
+  }
 }
 
 // Entry point

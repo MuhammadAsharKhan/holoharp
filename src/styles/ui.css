@@ -215,6 +215,42 @@ canvas#main-canvas {
   opacity: 0.9;
 }
 
+/* ---- Record indicator (Phase 6) ---- */
+.record-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(248, 82, 99, 0.9);
+  color: #050711;
+  font-weight: 700;
+  font-size: 11px;
+  font-family: var(--font-ui, monospace);
+  pointer-events: none;
+}
+
+.record-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 10px #fff;
+  animation: recordPulse 1.2s infinite;
+}
+
+@keyframes recordPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.15); }
+}
+
+.dock-btn.recording {
+  background: #f85263;
+  color: #050711;
+  border-color: #f85263;
+  animation: recordPulse 1.2s infinite;
+}
+
 /* ---- Dock ---- */
 .dock {
   display: flex;

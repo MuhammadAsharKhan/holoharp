@@ -30,12 +30,14 @@ export class ParticlePool {
   private readonly colors: string[]
   private readonly active: Uint8Array
   private activeCount = 0
+  private maxParticles: number
 
   // Gravity pulling sparks downward (px/sec^2).
   private readonly gravity = 450
 
   constructor(capacity = 600) {
     this.capacity = capacity
+    this.maxParticles = capacity
     this.xs = new Float64Array(capacity)
     this.ys = new Float64Array(capacity)
     this.vx = new Float64Array(capacity)
@@ -52,6 +54,7 @@ export class ParticlePool {
    * Returns true if spawned, false if the pool is at its hard cap.
    */
   spawn(x: number, y: number, vx: number, vy: number, lifeMs: number, size: number, color: string): boolean {
+    if (this.activeCount >= this.maxParticles) return false
     for (let i = 0; i < this.capacity; i += 1) {
       if (this.active[i] === 0) {
         this.xs[i] = x
@@ -122,5 +125,10 @@ export class ParticlePool {
   /** Number of currently active particles (never exceeds capacity). */
   get count(): number {
     return this.activeCount
+  }
+
+  /** Lower the effective spawn cap below the allocated capacity (perf guard). */
+  setMaxParticles(max: number): void {
+    this.maxParticles = Math.max(0, Math.min(max, this.capacity))
   }
 }

@@ -63,6 +63,13 @@ export class Renderer {
   private lastFpsSample = 0
   private fps = 0
   private inferenceMs = 0
+  private bloomDprFactor = 1
+  private trackingEnabled = true
+
+  /** Measured rolling FPS (0 until the first sample completes). */
+  getFps(): number {
+    return this.fps
+  }
 
   constructor(
     ctx: CanvasRenderingContext2D,
@@ -108,6 +115,21 @@ export class Renderer {
     this.hands.setThemeColors(primary, secondary, pinch, warm, cool)
   }
 
+  /** Lower the particle spawn cap (perf guard). */
+  setParticleCap(maxParticles: number): void {
+    this.particles.setMaxParticles(maxParticles)
+  }
+
+  /** Bloom DPR multiplier (perf guard). */
+  setBloomDprFactor(factor: number): void {
+    this.bloomDprFactor = Math.max(0.1, factor)
+  }
+
+  /** Enable/disable camera tracking + gesture engine updates (demo mode). */
+  setTrackingEnabled(enabled: boolean): void {
+    this.trackingEnabled = enabled
+  }
+
   /**
    * One frame. Call from the render loop (requestVideoFrameCallback or rAF).
    * `lastEvent` is the latest pluck event string owned by main.ts.
@@ -126,7 +148,7 @@ export class Renderer {
 
     // --- Tracking + gesture engine -----------------------------------------
     let count = 0
-    if (this.video.readyState >= 2 && this.video.videoWidth > 0) {
+    if (this.trackingEnabled && this.video.readyState >= 2 && this.video.videoWidth > 0) {
       createCoverFitMapping(
         width,
         height,
@@ -174,11 +196,13 @@ export class Renderer {
     // --- Layer 5: bloom overlay (bright layers only) ------------------------
     const rawDpr = Math.max(1, window.devicePixelRatio || 1)
     // Cap bloom offscreen resolution on small screens to keep phones fast.
-    const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
+    const screenDpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
+    // Perf guard may further reduce bloom resolution when FPS is low.
+    const bloomDpr = screenDpr * this.bloomDprFactor
     this.bloom.capture(
       width,
       height,
-      dpr,
+      bloomDpr,
       () => {
         this.strings.drawFixedBright(this.ctx, strings)
         this.hands.drawBright(this.ctx, this.tracker.trackedHands, count, now)
