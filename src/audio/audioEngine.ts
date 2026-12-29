@@ -373,6 +373,11 @@ export class AudioEngine {
     this.masterGain.gain.value = Math.max(0, Math.min(1, gain))
   }
 
+  /** Set reverb send gain (0..1). */
+  setReverbSend(value: number): void {
+    this.reverbSend.gain.value = Math.max(0, Math.min(1, value))
+  }
+
   /** Get the number of currently active voices. */
   get activeVoiceCount(): number {
     return this.voices.size

@@ -44,15 +44,16 @@ const PULSE_DURATION_MS = 220
 const PULSE_MAX_RADIUS = 42
 const SHOCKWAVE_DURATION_MS = 340
 const SHOCKWAVE_MAX_RADIUS = 120
+let RING_COLOR = '#ffbf69'
 
 // Effect retention: prune entries older than this.
 const EFFECT_TTL_MS = 450
 
 // Active (stretching) string styling
-const ACTIVE_DASH = '#ffbf69'
+let ACTIVE_DASH = '#ffbf69'
 const ACTIVE_DASH_WIDTH = 2
 const ACTIVE_DASH_PATTERN = [9, 5]
-const ACTIVE_SAG_STROKE = '#ffd48a'
+let ACTIVE_SAG_STROKE = '#ffd48a'
 const ACTIVE_SAG_WIDTH = 2.5
 const ACTIVE_SAG_RATIO = 0.07
 const ACTIVE_SAG_BREATHE = 0.025
@@ -169,6 +170,13 @@ export class StringRenderer {
   /** Drop all pluck effects (e.g. when all strings are cleared). */
   clearEffects(): void {
     this.effects.clear()
+  }
+
+  /** Apply theme accent colors to canvas-drawn string elements. */
+  setThemeColors(accent: string): void {
+    ACTIVE_DASH = accent
+    ACTIVE_SAG_STROKE = accent
+    RING_COLOR = accent
   }
 
   /**
@@ -289,7 +297,7 @@ export class StringRenderer {
     if (radius < 0.5 || alpha <= 0) return
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = '#ffbf69'
+    ctx.strokeStyle = RING_COLOR
     ctx.lineWidth = lineWidth
     ctx.globalAlpha = alpha
     ctx.beginPath()

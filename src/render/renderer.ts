@@ -102,6 +102,12 @@ export class Renderer {
     this.strings.clearEffects()
   }
 
+  /** Apply theme colors to canvas layers. */
+  setThemeColors(accent: string, primary: string, secondary: string, pinch: string, warm: string, cool: string): void {
+    this.strings.setThemeColors(accent)
+    this.hands.setThemeColors(primary, secondary, pinch, warm, cool)
+  }
+
   /**
    * One frame. Call from the render loop (requestVideoFrameCallback or rAF).
    * `lastEvent` is the latest pluck event string owned by main.ts.

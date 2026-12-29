@@ -8,6 +8,31 @@ export interface TelemetrySnapshot {
   readonly videoReadyState?: number;
 }
 
+/** A single live-tracking event (pluck, stringCreated, pinch). */
+export interface LiveEvent {
+  readonly type: 'pluck' | 'stringCreated' | 'pinch';
+  readonly text: string;
+  readonly now: number;
+}
+
+/** Format a pluck event for the live tracking panel. */
+export function formatPluckEvent(
+  speedPxPerSec: number,
+  noteName: string,
+): string {
+  return `flick ${Math.round(speedPxPerSec)} px/s  →  play ${noteName}`;
+}
+
+/** Format a stringCreated event for the live tracking panel. */
+export function formatStringCreatedEvent(noteName: string): string {
+  return `string created  →  ${noteName}`;
+}
+
+/** Format a pinch event for the live tracking panel. */
+export function formatPinchEvent(ratio: number): string {
+  return `pinch gap ${ratio.toFixed(2)}`;
+}
+
 export function createTelemetryUpdater(root: HTMLElement): (snapshot: TelemetrySnapshot, nowMs: number) => void {
   let lastUpdate = -Infinity;
   const fpsNode = root.querySelector<HTMLElement>('[data-fps]');

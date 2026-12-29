@@ -1,0 +1,165 @@
+/**
+ * HoloHarp Phase 5 — Control dock (bottom-center).
+ *
+ * Glassmorphic dock with buttons/sliders:
+ *   Mute / Unmute (Space), Reverb slider, Clear (R), Undo (U),
+ *   Toggle HUD (H), Theme (1/2/3), Fullscreen (F), Record clip (Phase 6).
+ *
+ * All buttons have aria-labels, focus-visible styles, and >= 44px touch
+ * targets on mobile.
+ */
+
+export interface ControlsCallbacks {
+  readonly onMuteToggle: () => void
+  readonly onReverbChange: (value: number) => void
+  readonly onClear: () => void
+  readonly onUndo: () => void
+  readonly onToggleHUD: () => void
+  readonly onThemeChange: (theme: string) => void
+  readonly onFullscreen: () => void
+  readonly onRecord: () => void
+  readonly onHelp: () => void
+}
+
+export class Controls {
+  private readonly container: HTMLElement
+  private readonly callbacks: ControlsCallbacks
+
+  private muteBtn!: HTMLButtonElement
+  private reverbSlider!: HTMLInputElement
+  private themeBtn!: HTMLButtonElement
+  private recordBtn: HTMLButtonElement | null = null
+
+  constructor(container: HTMLElement, callbacks: ControlsCallbacks) {
+    this.container = container
+    this.callbacks = callbacks
+    this.render()
+  }
+
+  /** Update mute button visual state. */
+  setMuted(muted: boolean): void {
+    if (muted) {
+      this.muteBtn.textContent = 'Unmute (Space)'
+      this.muteBtn.classList.add('muted')
+      this.muteBtn.setAttribute('aria-pressed', 'true')
+    } else {
+      this.muteBtn.textContent = 'Mute (Space)'
+      this.muteBtn.classList.remove('muted')
+      this.muteBtn.setAttribute('aria-pressed', 'false')
+    }
+  }
+
+  /** Show/hide the record button (Phase 6 gating). */
+  setRecordVisible(visible: boolean): void {
+    if (!this.recordBtn) return
+    this.recordBtn.style.display = visible ? '' : 'none'
+  }
+
+  private render(): void {
+    this.container.innerHTML = ''
+
+    // Mute
+    this.muteBtn = document.createElement('button')
+    this.muteBtn.type = 'button'
+    this.muteBtn.className = 'dock-btn'
+    this.muteBtn.textContent = 'Mute (Space)'
+    this.muteBtn.setAttribute('aria-label', 'Mute or unmute audio')
+    this.muteBtn.setAttribute('aria-pressed', 'false')
+    this.muteBtn.addEventListener('click', () => this.callbacks.onMuteToggle())
+    this.container.appendChild(this.muteBtn)
+
+    // Reverb slider
+    const reverbLabel = document.createElement('span')
+    reverbLabel.className = 'label'
+    reverbLabel.textContent = 'Reverb'
+    this.container.appendChild(reverbLabel)
+
+    this.reverbSlider = document.createElement('input')
+    this.reverbSlider.type = 'range'
+    this.reverbSlider.min = '0'
+    this.reverbSlider.max = '1'
+    this.reverbSlider.step = '0.05'
+    this.reverbSlider.value = '0.5'
+    this.reverbSlider.className = 'dock-slider'
+    this.reverbSlider.setAttribute('aria-label', 'Reverb amount')
+    this.reverbSlider.addEventListener('input', (e) => {
+      const value = parseFloat((e.target as HTMLInputElement).value)
+      this.callbacks.onReverbChange(value)
+    })
+    this.container.appendChild(this.reverbSlider)
+
+    // Clear
+    const clearBtn = document.createElement('button')
+    clearBtn.type = 'button'
+    clearBtn.className = 'dock-btn'
+    clearBtn.textContent = 'Clear (R)'
+    clearBtn.setAttribute('aria-label', 'Clear all strings')
+    clearBtn.addEventListener('click', () => this.callbacks.onClear())
+    this.container.appendChild(clearBtn)
+
+    // Undo
+    const undoBtn = document.createElement('button')
+    undoBtn.type = 'button'
+    undoBtn.className = 'dock-btn'
+    undoBtn.textContent = 'Undo (U)'
+    undoBtn.setAttribute('aria-label', 'Undo last string')
+    undoBtn.addEventListener('click', () => this.callbacks.onUndo())
+    this.container.appendChild(undoBtn)
+
+    // Toggle HUD
+    const hudBtn = document.createElement('button')
+    hudBtn.type = 'button'
+    hudBtn.className = 'dock-btn'
+    hudBtn.textContent = 'HUD (H)'
+    hudBtn.setAttribute('aria-label', 'Toggle HUD visibility')
+    hudBtn.addEventListener('click', () => this.callbacks.onToggleHUD())
+    this.container.appendChild(hudBtn)
+
+    // Theme
+    this.themeBtn = document.createElement('button')
+    this.themeBtn.type = 'button'
+    this.themeBtn.className = 'dock-btn'
+    this.themeBtn.textContent = 'Theme: Cyan (1)'
+    this.themeBtn.setAttribute('aria-label', 'Cycle theme: Cyan, Amber, Violet')
+    this.themeBtn.addEventListener('click', () => this.callbacks.onThemeChange('next'))
+    this.container.appendChild(this.themeBtn)
+
+    // Fullscreen
+    const fsBtn = document.createElement('button')
+    fsBtn.type = 'button'
+    fsBtn.className = 'dock-btn'
+    fsBtn.textContent = 'Fullscreen (F)'
+    fsBtn.setAttribute('aria-label', 'Toggle fullscreen')
+    fsBtn.addEventListener('click', () => this.callbacks.onFullscreen())
+    this.container.appendChild(fsBtn)
+
+    // Record (Phase 6 — starts hidden, enabled later)
+    this.recordBtn = document.createElement('button')
+    this.recordBtn.type = 'button'
+    this.recordBtn.className = 'dock-btn'
+    this.recordBtn.textContent = 'Record'
+    this.recordBtn.setAttribute('aria-label', 'Record clip (Phase 6)')
+    this.recordBtn.setAttribute('disabled', 'true')
+    this.recordBtn.style.display = 'none'
+    this.recordBtn.addEventListener('click', () => this.callbacks.onRecord())
+    this.container.appendChild(this.recordBtn)
+
+    // Help
+    const helpBtn = document.createElement('button')
+    helpBtn.type = 'button'
+    helpBtn.className = 'dock-btn'
+    helpBtn.textContent = 'Help'
+    helpBtn.setAttribute('aria-label', 'Reopen onboarding')
+    helpBtn.addEventListener('click', () => this.callbacks.onHelp())
+    this.container.appendChild(helpBtn)
+  }
+
+  setThemeLabel(theme: string): void {
+    const labels: Record<string, string> = {
+      cyan: 'Theme: Cyan (1)',
+      amber: 'Theme: Amber (2)',
+      violet: 'Theme: Violet (3)',
+    }
+    this.themeBtn.textContent = labels[theme] ?? `Theme: ${theme}`
+  }
+}

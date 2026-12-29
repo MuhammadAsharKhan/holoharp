@@ -1,58 +1,52 @@
 import { startCamera, stopCamera } from './camera';
-import { createTelemetryUpdater, type TelemetrySnapshot } from './render/telemetry';
 import { createCoverFitMapping } from './tracking/coordinateMapper';
 import { HandTracker } from './tracking/handTracker';
 import { NOTES } from './audio/scale';
 import { getAudioEngine } from './audio/audioEngine';
 import { StringCreationEngine } from './gestures/stringCreation';
 import { Renderer } from './render/renderer';
+import { HUD } from './ui/hud';
+import { ScaleStrip } from './ui/scaleStrip';
+import { Onboarding } from './ui/onboarding';
+import { Controls } from './ui/controls';
+import { formatPluckEvent, formatStringCreatedEvent, formatPinchEvent } from './render/telemetry';
+import { THEMES, loadTheme, saveTheme, cycleTheme, themeColors, type Theme } from './ui/theme';
 import './styles/theme.css';
+import './styles/ui.css';
 
 const APP_HTML = `
 <canvas id="main-canvas" aria-label="Mirrored webcam with hand tracking and string overlay"></canvas>
 <video id="webcam" class="video-hidden" playsinline muted autoplay></video>
-<main class="hud">
-  <section class="debug-pill" aria-label="Live tracking telemetry">
-    <span class="label">telemetry</span>
-    <span><b>fps</b> <span data-fps>0</span></span>
-    <span><b>inference</b> <span data-inference>0 ms</span></span>
-    <span><b>hands</b> <span data-hands>0</span></span>
-    <span><b>points</b> <span data-points>0</span></span>
-    <span class="pinch-ratio"><b>pinch</b> <span data-pinch>—</span></span>
-    <span><b>strings</b> <span data-strings>0</span></span>
-    <span class="last-event"><b>event</b> <span data-event>—</span></span>
-    <span class="audio-status"><b>audio</b> <span data-audio>off</span></span>
-    <span><b>camera</b> <span data-camera>starting</span></span>
-    <span><b>tracker</b> <span data-tracker>unknown</span></span>
-    <span><b>ready</b> <span data-ready-state>0</span></span>
-  </section>
-  <div class="controls" aria-label="Pinch debug controls">
-    <div class="panel">
-      <h3>Shared pinch thresholds</h3>
-      <div class="slider-row">
-        <label for="h0-pinch-on">pinch-on</label>
-        <input id="h0-pinch-on" type="range" min="0.01" max="0.23" step="0.01" value="0.18" />
-        <span class="value" id="h0-pinch-on-val">0.18</span>
-      </div>
-      <div class="slider-row">
-        <label for="h0-pinch-off">pinch-off</label>
-        <input id="h0-pinch-off" type="range" min="0.06" max="0.99" step="0.01" value="0.28" />
-        <span class="value" id="h0-pinch-off-val">0.28</span>
-      </div>
-      <div class="range-badge">pinch-off stays ≥ pinch-on + 0.06</div>
+
+<header class="top-bar">
+  <div class="top-left" id="perf-pill"></div>
+  <div class="top-center">
+    <div class="badge">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span>HoloHarp — Spatial Strings</span>
     </div>
   </div>
-</main>
+  <div class="top-right">
+    <button id="help-btn" class="icon-btn" aria-label="Help / Onboarding">?</button>
+  </div>
+</header>
+
+<div class="bottom">
+  <div id="scale-strip" class="scale-strip" aria-label="24-note scale strip"></div>
+  <div id="dock" class="dock" aria-label="Controls"></div>
+  <div id="live-tracking" class="live-tracking" aria-label="Live tracking events"></div>
+</div>
+
+<div id="onboarding-container"></div>
 <div id="error-banner" class="error-banner" role="alert" hidden></div>
 `;
 
 const pinchRatios = new Float64Array(2)
 
-// Last pluck event string, set by the engine's onPluck callback.
-// Flat note names from NOTES[...].name (C / D / Eb / G / Ab).
+// Last pluck event string (kept for backward compat / debugging).
 let lastEvent = ''
 
-// Audio engine (lazily initialized on first user gesture)
+// Audio engine (lazily initialized on first user gesture).
 let audioEngine: ReturnType<typeof getAudioEngine> | null = null
 
 function ensureAudioEngine(): ReturnType<typeof getAudioEngine> {
@@ -66,7 +60,7 @@ function ensureAudioEngine(): ReturnType<typeof getAudioEngine> {
 async function initAudio(): Promise<void> {
   const eng = ensureAudioEngine()
   await eng.resume()
-  updateAudioTelemetry()
+  hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
 }
 
 // Canvas & video refs
@@ -76,21 +70,39 @@ let video: HTMLVideoElement
 let mapping: ReturnType<typeof createCoverFitMapping>
 let tracker: HandTracker
 let resizeObserver: ResizeObserver
-let updateTelemetry: ReturnType<typeof createTelemetryUpdater>
 let engine: StringCreationEngine | null = null
 let renderer: Renderer | null = null
+
+// UI components
+let hud: HUD | null = null
+let scaleStrip: ScaleStrip | null = null
+let controls: Controls | null = null
+let onboarding: Onboarding | null = null
 
 // Runtime state for HUD instrumentation
 let cameraState: 'starting' | 'active' | 'error' | 'unsupported' = 'starting'
 let trackerState: 'gpu' | 'cpu' | 'unknown' | 'not-ready' = 'unknown'
 
-// Keyboard shortcuts: U = undo last string, R = clear all strings, Space = mute toggle
+// Theme
+let currentTheme: Theme = loadTheme()
+
+function applyTheme(theme: Theme): void {
+  document.documentElement.setAttribute('data-theme', theme)
+  currentTheme = theme
+  controls?.setThemeLabel(theme)
+
+  const colors = themeColors(theme)
+  renderer?.setThemeColors(colors.accent, colors.primary, colors.secondary, colors.pinch, colors.warm, colors.cool)
+}
+
+// Keyboard shortcuts: U = undo, R = clear, Space = mute, H = toggle HUD,
+// 1/2/3 = themes, F = fullscreen
 const handleKeyboard = (e: KeyboardEvent): void => {
   if (e.key === ' ') {
     e.preventDefault()
     const eng = ensureAudioEngine()
     eng.setMuted(!eng.isMuted)
-    updateAudioTelemetry()
+    hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
     return
   }
   if (!engine) return
@@ -98,26 +110,36 @@ const handleKeyboard = (e: KeyboardEvent): void => {
     engine.undoLastString()
   } else if (e.key === 'R') {
     engine.clearStrings()
+  } else if (e.key === 'H') {
+    if (hud) {
+      if (hud.isHidden()) {
+        hud.show()
+      } else {
+        hud.hide()
+      }
+    }
+  } else if (e.key === '1' || e.key === '2' || e.key === '3') {
+    const theme = THEMES[parseInt(e.key, 10) - 1]!
+    saveTheme(theme)
+    applyTheme(theme)
+  } else if (e.key === 'F' || e.key === 'f') {
+    toggleFullscreen()
   }
 }
 window.addEventListener('keydown', handleKeyboard)
 
-function updateAudioTelemetry(): void {
-  if (!audioEngine) return
-  const audioNode = document.querySelector<HTMLElement>('[data-audio]')
-  if (!audioNode) return
-  if (audioEngine.isMuted) {
-    audioNode.textContent = 'muted'
-    audioNode.classList.add('muted')
-    audioNode.classList.remove('live')
-  } else if (audioEngine.isSuspended) {
-    audioNode.textContent = 'suspended (click to start)'
-    audioNode.classList.remove('muted', 'live')
+function toggleFullscreen(): void {
+  const el = document.getElementById('app') ?? document.body
+  if (!document.fullscreenElement) {
+    void el.requestFullscreen()
   } else {
-    audioNode.textContent = `live (${audioEngine.activeVoiceCount} voices)`
-    audioNode.classList.add('live')
-    audioNode.classList.remove('muted')
+    void document.exitFullscreen()
   }
+}
+
+function updateAudioTelemetry(): void {
+  if (!audioEngine || !hud) return
+  hud.setAudioStatus({ muted: audioEngine.isMuted, voiceCount: audioEngine.activeVoiceCount })
 }
 
 // Render loop scheduler: requestVideoFrameCallback (video-synced) with rAF fallback.
@@ -132,7 +154,6 @@ function schedule(step: (now: number) => void): void {
   }
   const rvfc = videoElement.requestVideoFrameCallback
   if (typeof rvfc === 'function') {
-    // Call as a method on the video element so the native `this` receiver is correct.
     videoElement.requestVideoFrameCallback(step)
   } else {
     animationFrameId = window.requestAnimationFrame(step)
@@ -146,7 +167,10 @@ function cancelScheduled(): void {
   }
 }
 
-// --- Main entry point -------------------------------------------------------
+// Pinch state tracking for live-tracking events.
+let prevPinchStates: boolean[] = []
+
+// --- Main entry point ---
 
 async function main(): Promise<void> {
   document.body.insertAdjacentHTML('afterbegin', APP_HTML)
@@ -163,8 +187,87 @@ async function main(): Promise<void> {
   }
   console.log('[HoloHarp] Canvas context ready')
 
-  // Resize handling (DPR-aware canvas sizing). Cap DPR at 2 on small screens
-  // so phones don't render at 3x native resolution, which causes lag.
+  // --- UI components ---
+  const perfPill = document.getElementById('perf-pill')!
+  const liveTracking = document.getElementById('live-tracking')!
+  hud = new HUD(perfPill, liveTracking)
+
+  const scaleStripEl = document.getElementById('scale-strip')!
+  scaleStrip = new ScaleStrip(scaleStripEl, { notes: NOTES, onNoteClick: (noteIndex) => {
+    try {
+      const eng = ensureAudioEngine()
+      if (eng.isSuspended) {
+        void eng.resume()
+      }
+      eng.playNote(noteIndex, 1.0, 1.0, 0)
+      scaleStrip?.setActive(noteIndex)
+      hud?.addEvent({
+        type: 'pluck',
+        text: `tap  →  play ${NOTES[noteIndex]!.name}`,
+        now: performance.now(),
+      })
+    } catch {
+      // Audio not ready yet
+    }
+  }})
+
+  const dockEl = document.getElementById('dock')!
+  controls = new Controls(dockEl, {
+    onMuteToggle: () => {
+      const eng = ensureAudioEngine()
+      eng.setMuted(!eng.isMuted)
+      hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
+    },
+    onReverbChange: (value) => {
+      try {
+        const eng = ensureAudioEngine()
+        eng.setReverbSend(value)
+      } catch {
+        // Audio not ready
+      }
+    },
+    onClear: () => {
+      engine?.clearStrings()
+      hud?.setStringsCount(0)
+    },
+    onUndo: () => {
+      engine?.undoLastString()
+      hud?.setStringsCount(engine?.stringCount ?? 0)
+    },
+    onToggleHUD: () => {
+      if (hud) {
+        if (hud.isHidden()) {
+          hud.show()
+        } else {
+          hud.hide()
+        }
+      }
+    },
+    onThemeChange: () => {
+      const next = cycleTheme(currentTheme)
+      saveTheme(next)
+      applyTheme(next)
+    },
+    onFullscreen: toggleFullscreen,
+    onRecord: () => {
+      // Phase 6 — record button starts disabled/hidden
+    },
+    onHelp: () => {
+      onboarding?.reopen()
+    },
+  })
+
+  const onboardingContainer = document.getElementById('onboarding-container')!
+  onboarding = new Onboarding(onboardingContainer, {
+    onStart: () => {
+      console.log('[HoloHarp] Onboarding started')
+    },
+    onSkip: () => {
+      console.log('[HoloHarp] Onboarding skipped')
+    },
+  })
+
+  // --- Resize handling (DPR-aware canvas sizing) ---
   const applySize = (): void => {
     const rawDpr = Math.max(1, window.devicePixelRatio || 1)
     const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
@@ -213,30 +316,31 @@ async function main(): Promise<void> {
     return
   }
 
-  // Initialize telemetry updater
-  const telemetryRoot = document.querySelector<HTMLElement>('.debug-pill')!
-  updateTelemetry = createTelemetryUpdater(telemetryRoot)
-
   // Initialize string creation engine
   engine = new StringCreationEngine({
     canvasWidth: canvas.width,
     canvasHeight: canvas.height,
-    onStringCreated: function () { },
+    onStringCreated: function (record) {
+      hud?.setStringsCount(engine!.stringCount)
+      onboarding?.dismiss()
+      hud?.addEvent({
+        type: 'stringCreated',
+        text: formatStringCreatedEvent(record.noteName),
+        now: performance.now(),
+      })
+    },
     onStringDeleted: function (id) {
       renderer?.retireEffect(id)
     },
     onCleared: function () {
       renderer?.clearEffects()
+      hud?.setStringsCount(0)
     },
     onPluck: function (event) {
       const noteName = NOTES[event.noteIndex]!.name
       lastEvent = 'flick ' + Math.round(event.speedPxPerSec) + ' px/s -> play ' + noteName
 
-      // Play the plucked note through the audio engine.
-      // Resume the AudioContext first — mobile browsers keep it suspended
-      // until the first touch gesture, so a pluck without a prior click
-      // would otherwise produce silence. resume() is fire-and-forget; the
-      // scheduled note plays once the context becomes active.
+      // Resume AudioContext if suspended (mobile: first touch resumes it).
       try {
         const eng = ensureAudioEngine()
         if (eng.isSuspended) {
@@ -244,36 +348,71 @@ async function main(): Promise<void> {
         }
         eng.playNote(event.noteIndex, event.volume, event.brightness, event.pan)
       } catch {
-        // Audio may not be initialized yet; the user needs to click/press/tap first
+        // Audio may not be initialized yet
       }
 
       // Trigger Phase 4 pluck effects on the rendered string.
       renderer?.notePlucked(event.stringId, event.hitPoint, event.timestamp, event.speedPxPerSec)
+
+      // Live tracking event + scale strip highlight.
+      hud?.addEvent({
+        type: 'pluck',
+        text: formatPluckEvent(event.speedPxPerSec, noteName),
+        now: event.timestamp,
+      })
+      scaleStrip?.setActive(event.noteIndex)
     },
   })
 
   // Initialize the Phase 4 renderer
-  renderer = new Renderer(ctx, video, tracker, engine, mapping, updateTelemetry)
+  renderer = new Renderer(ctx, video, tracker, engine, mapping, (snapshot, nowMs) => {
+    if (hud) hud.update(snapshot, nowMs)
+  })
+
+  // Apply theme
+  applyTheme(loadTheme())
 
   // Start render loop
   const step = (now: number): void => {
     scheduled = false
     if (video.readyState >= 2 && video.videoWidth > 0 && renderer !== null && engine !== null) {
       renderer.render(now, lastEvent)
-      updateAudioTelemetry()
-      // Update instrumentation-only HUD fields (renderer.render handles fps/inference/hands/pinch)
-      const cameraNode = document.querySelector<HTMLElement>('[data-camera]')
-      const trackerNode = document.querySelector<HTMLElement>('[data-tracker]')
-      const readyStateNode = document.querySelector<HTMLElement>('[data-ready-state]')
-      if (cameraNode) cameraNode.textContent = cameraState
-      if (trackerNode) trackerNode.textContent = trackerState
-      if (readyStateNode) readyStateNode.textContent = String(video.readyState)
+
+      // Update instrumentation-only HUD fields via the HUD class.
+      if (hud) {
+        hud.setCameraState(cameraState)
+        hud.setTrackerState(trackerState)
+        hud.setReadyState(video.readyState)
+      }
+
+      // Pinch event detection for live tracking.
+      const tracked = tracker.trackedHands
+      const count = tracker.count
+      const pinchStates: boolean[] = []
+      for (let i = 0; i < count; i += 1) {
+        pinchStates.push(tracked[i]!.pinch.isPinching)
+      }
+      for (let i = 0; i < pinchStates.length; i += 1) {
+        if (pinchStates[i] && !prevPinchStates[i]) {
+          const ratio = tracked[i]!.pinch.ratio
+          const text = Number.isFinite(ratio) ? formatPinchEvent(ratio) : 'pinch gap —'
+          hud?.addEvent({
+            type: 'pinch',
+            text,
+            now,
+          })
+        }
+      }
+      prevPinchStates = pinchStates
     } else {
       ctx.clearRect(0, 0, canvas.width, canvas.height)
     }
     schedule(step)
   }
   schedule(step)
+
+  // Show onboarding if needed (after camera is active).
+  onboarding?.showIfNeeded()
 
   // Initialize audio on first user gesture (browser requirement).
   // Mobile browsers resume on touchstart; desktop on click/keydown.

@@ -17,9 +17,9 @@ import type { TrackedHand } from '../tracking/handTracker'
 const CONNECTIONS = HandLandmarker.HAND_CONNECTIONS
 
 // Per-hand colors when not pinching.
-const HAND_COLOR_PRIMARY = '#36edff' // cyan
-const HAND_COLOR_SECONDARY = '#a78bfa' // violet
-const PINCH_COLOR = '#ffbf69' // amber
+let HAND_COLOR_PRIMARY = '#36edff' // cyan
+let HAND_COLOR_SECONDARY = '#a78bfa' // violet
+let PINCH_COLOR = '#ffbf69' // amber
 
 // Bone width (canvas px) by landmark role: wrist > mcp > pip > dip > tip.
 const BONE_WIDTH_WRIST = 7
@@ -29,8 +29,8 @@ const BONE_WIDTH_DIP = 3.5
 const BONE_WIDTH_TIP = 3
 
 // Bone gradient colors: warm at the wrist end, cool at the fingertip end.
-const BONE_WARM = '#ff9d54'
-const BONE_COOL = '#22d3ee'
+let BONE_WARM = '#ff9d54'
+let BONE_COOL = '#22d3ee'
 
 // Joint radii (canvas px).
 const JOINT_RADIUS_WRIST = 4
@@ -330,5 +330,14 @@ export class HandOverlay {
     }
 
     ctx.restore()
+  }
+
+  /** Apply theme accent colors to canvas-drawn hand elements. */
+  setThemeColors(primary: string, secondary: string, pinch: string, warm: string, cool: string): void {
+    HAND_COLOR_PRIMARY = primary
+    HAND_COLOR_SECONDARY = secondary
+    PINCH_COLOR = pinch
+    BONE_WARM = warm
+    BONE_COOL = cool
   }
 }
