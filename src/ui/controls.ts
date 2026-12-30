@@ -13,6 +13,7 @@ export interface ControlsCallbacks {
   readonly onMuteToggle: () => void
   readonly onReverbChange: (value: number) => void
   readonly onBrightnessChange: (value: number) => void
+  readonly onPinchChange: (value: number) => void
   readonly onClear: () => void
   readonly onUndo: () => void
   readonly onToggleHUD: () => void
@@ -31,6 +32,7 @@ export class Controls {
   private muteBtn!: HTMLButtonElement
   private reverbSlider!: HTMLInputElement
   private brightnessSlider!: HTMLInputElement
+  private pinchSlider!: HTMLInputElement
   private themeBtn!: HTMLButtonElement
   private recordBtn: HTMLButtonElement | null = null
 
@@ -125,6 +127,26 @@ export class Controls {
       this.callbacks.onBrightnessChange(value)
     })
     this.container.appendChild(this.brightnessSlider)
+
+    // Pinch sensitivity (landing page promises this control — it was missing).
+    const pinchLabel = document.createElement('span')
+    pinchLabel.className = 'label'
+    pinchLabel.textContent = 'Pinch'
+    this.container.appendChild(pinchLabel)
+
+    this.pinchSlider = document.createElement('input')
+    this.pinchSlider.type = 'range'
+    this.pinchSlider.min = '0'
+    this.pinchSlider.max = '1'
+    this.pinchSlider.step = '0.05'
+    this.pinchSlider.value = '0.5'
+    this.pinchSlider.className = 'dock-slider'
+    this.pinchSlider.setAttribute('aria-label', 'Pinch sensitivity')
+    this.pinchSlider.addEventListener('input', (e) => {
+      const value = parseFloat((e.target as HTMLInputElement).value)
+      this.callbacks.onPinchChange(value)
+    })
+    this.container.appendChild(this.pinchSlider)
 
     // Clear
     const clearBtn = document.createElement('button')

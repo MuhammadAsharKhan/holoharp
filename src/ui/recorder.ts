@@ -26,6 +26,7 @@ export class ClipRecorder {
   private timerId: ReturnType<typeof setInterval> | null = null
   private state: RecorderState = 'idle'
   private blobUrl: string | null = null
+  private lastMimeType = 'video/webm'
   private onStatus?: (status: RecorderStatus) => void
   private stopRequested = false
 
@@ -69,10 +70,14 @@ export class ClipRecorder {
     let mimeType = ''
     if (MediaRecorder.isTypeSupported('video/webm; codecs=vp9')) mimeType = 'video/webm; codecs=vp9'
     else if (MediaRecorder.isTypeSupported('video/webm; codecs=vp8')) mimeType = 'video/webm; codecs=vp8'
+    // Safari/iOS records MP4, not WebM — without this fallback recording
+    // always failed with 'no supported video codec' on iPhone/iPad.
+    else if (MediaRecorder.isTypeSupported('video/mp4')) mimeType = 'video/mp4'
     else {
       this.setError('no supported video codec')
       return
     }
+    this.lastMimeType = mimeType
 
     try {
       this.mediaRecorder = new MediaRecorder(mixedStream, { mimeType, videoBitsPerSecond: 2_500_000 })
@@ -120,7 +125,7 @@ export class ClipRecorder {
   private async finalizeBlob(): Promise<void> {
     try {
       if (this.chunks.length === 0) throw new Error('no recorded data')
-      const blob = new Blob(this.chunks.map(c => c.data), { type: this.chunks[0]!.type || 'video/webm' })
+      const blob = new Blob(this.chunks.map(c => c.data), { type: this.chunks[0]!.type || this.lastMimeType })
       this.chunks = []
       this.blobUrl = URL.createObjectURL(blob)
       this.state = 'idle'
@@ -143,7 +148,8 @@ export class ClipRecorder {
     if (!this.blobUrl) return false
     const a = document.createElement('a')
     a.href = this.blobUrl
-    a.download = `holoharp-clip-${new Date().toISOString().slice(0, 16).replace(/[:]/g, '-')}.webm`
+    const ext = this.lastMimeType.includes('mp4') ? 'mp4' : 'webm'
+    a.download = `holoharp-clip-${new Date().toISOString().slice(0, 16).replace(/[:]/g, '-')}.${ext}`
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)

@@ -50,22 +50,6 @@ export class ScaleStrip {
     }, 250)
   }
 
-  /** Wire up click-to-play (called from main.ts with the audio engine). */
-  bindNoteClick(callback: (noteIndex: number) => void): void {
-    for (let i = 0; i < this.cells.length; i += 1) {
-      const cell = this.cells[i]!
-      const clickHandler = () => callback(i)
-      cell.removeEventListener('click', clickHandler as EventListener)
-      cell.addEventListener('click', clickHandler)
-      cell.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          callback(i)
-        }
-      })
-    }
-  }
-
   private render(): void {
     this.container.replaceChildren()
     // Every generated note IS a scale tone, so pitch-class membership can't

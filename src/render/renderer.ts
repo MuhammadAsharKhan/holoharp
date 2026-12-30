@@ -165,11 +165,11 @@ export class Renderer {
 
   /** Find the closest point on any fixed string segment to (x, y), if within radius. */
   private findNearestStringPoint(
+    strings: ReadonlyArray<{ p1: { x: number; y: number }; p2: { x: number; y: number } }>,
     x: number,
     y: number,
     radius: number,
   ): { x: number; y: number } | null {
-    const strings = this.engine.allStrings
     let best: { x: number; y: number; dist: number } | null = null
     for (const s of strings) {
       const dx = s.p2.x - s.p1.x
@@ -194,7 +194,9 @@ export class Renderer {
     const canvas = this.ctx.canvas
     const width = canvas.width
     const height = canvas.height
-    const dt = this.lastNow === 0 ? 0 : (now - this.lastNow) / 1000
+    // Clamp dt: after a visibility pause or tab switch, `now - lastNow` can be
+    // seconds — unclamped, particles would teleport across the screen.
+    const dt = this.lastNow === 0 ? 0 : Math.min(0.1, (now - this.lastNow) / 1000)
     this.lastNow = now
 
     this.ctx.clearRect(0, 0, width, height)
@@ -238,6 +240,9 @@ export class Renderer {
       const ratios = this.pinchRatios
 
       // Hover detection: any fingertip within 18px of a fixed string -> glint.
+      // Hoist the string list — engine.allStrings allocates a fresh array and
+      // this runs once per fingertip per frame otherwise.
+      const frameStrings = this.engine.allStrings
       let hoverX: number | null = null
       let hoverY: number | null = null
       const HOVER_RADIUS = 18
@@ -256,7 +261,7 @@ export class Renderer {
 
           // Hover: fingertip near a fixed string -> show crosshair glint.
           if (hoverX === null) {
-            const near = this.findNearestStringPoint(lm.x, lm.y, HOVER_RADIUS)
+            const near = this.findNearestStringPoint(frameStrings, lm.x, lm.y, HOVER_RADIUS)
             if (near !== null) {
               hoverX = near.x
               hoverY = near.y

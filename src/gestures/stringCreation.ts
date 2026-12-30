@@ -134,6 +134,7 @@ export class StringCreationEngine {
         if (hands.length >= 2 && nonPinchingHandIds.length >= 2) {
           // Reset hand slots
           this.handSlots.clear()
+          this.handDisappearTimers.clear()
           this.fingerPrevPositions.clear()
           this.cachedStretch = null
           this.state = 'ARMED'
@@ -193,6 +194,7 @@ export class StringCreationEngine {
           this.sawBothHandsReleased = false
           this.cachedStretch = null
           this.handSlots.clear()
+          this.handDisappearTimers.clear()
           this.lastIndexTips.clear()
 
           // Compute string from current endpoints
@@ -288,6 +290,7 @@ export class StringCreationEngine {
     this.sawBothHandsReleased = false
     this.cachedStretch = null
     this.handSlots.clear()
+    this.handDisappearTimers.clear()
     this.fingerPrevPositions.clear()
     this.lastIndexTips.clear()
     this.pluckSuppressFrames = 2
@@ -301,6 +304,7 @@ export class StringCreationEngine {
       .sort()
     if (sorted.length < 2) return
     this.handSlots.clear()
+    this.handDisappearTimers.clear()
     this.handSlots.set(sorted[0]!, 0)
     this.handSlots.set(sorted[1]!, 1)
     this.fingerPrevPositions.clear()
@@ -332,6 +336,9 @@ export class StringCreationEngine {
 
     // Pluck detection runs over ALL non-pinching fingertips
     // (thumb 4, index 8, middle 12, ring 16, pinky 20).
+    // Fetch the string list once per frame — allStrings allocates a fresh
+    // array, and doing it per-fingertip was ~10 allocations/frame.
+    const strings = this.store.allStrings
     if (!suppressed) {
       for (const f of fingertips) {
         if (pinchingHandIds.has(f.id)) continue
@@ -343,7 +350,7 @@ export class StringCreationEngine {
           const distance = Math.hypot(dx, dy)
           const dt = Math.max(0.008, Math.min(0.05, (now - prev.now) / 1000))
           const speedPxPerSec = distance / dt
-          this.checkPluck(f.id, f.tip, { x: f.x, y: f.y }, now, speedPxPerSec)
+          this.checkPluck(f.id, f.tip, { x: f.x, y: f.y }, now, speedPxPerSec, strings)
         }
         this.fingerPrevPositions.set(`${f.id}:${f.tip}`, { x: f.x, y: f.y, now })
       }
@@ -372,18 +379,24 @@ export class StringCreationEngine {
     tip: { x: number; y: number },
     now: number,
     speedPxPerSec: number,
+    strings: ReadonlyArray<StringRecord>,
   ): void {
-    const strings = this.store.allStrings
     const prevKey = `${handId}:${tipId}`
     const prev = this.fingerPrevPositions.get(prevKey)
 
     for (const string of strings) {
-      // Skip if this string is on cooldown (140 ms per string).
-      if (now < string.pluckCooldownUntil) continue
+      // Skip if this string is on cooldown (140 ms per string). Read the live
+      // store value — the frame-level `strings` snapshot is stale after a
+      // same-frame pluck set the cooldown.
+      if (now < this.store.getCooldownUntil(string.id)) continue
 
       // a) Segment intersection: (prev -> tip) crosses the string segment (p1 -> p2).
+      //    A minimum speed is required — without it, MediaPipe jitter on a
+      //    fingertip resting ON the string straddles the line and re-plucks
+      //    every cooldown, making the string drone while merely touched.
+      //    Slow deliberate touches are still covered by the `tapped` fallback.
       let crossed = false
-      if (prev) {
+      if (prev && speedPxPerSec > 50) {
         crossed = segmentsIntersect(prev, tip, string.p1, string.p2)
       }
 
@@ -406,6 +419,8 @@ export class StringCreationEngine {
         const freq = string.frequency
         const noteName = string.noteName
         // Taps get a minimum effective speed so they are audible, not silent.
+        // Report effSpeed (not raw speed) so taps show a sane flick value in
+        // telemetry and produce a proper wobble amplitude downstream.
         const effSpeed = tapped ? Math.max(speedPxPerSec, 700) : speedPxPerSec
         const volume = Math.max(0.15, Math.min(1, effSpeed / 2500))
         const brightness = Math.max(0.6, Math.min(1.5, 0.6 + effSpeed / 3500))
@@ -416,7 +431,7 @@ export class StringCreationEngine {
           noteIndex: string.noteIndex,
           frequency: freq,
           noteName,
-          speedPxPerSec,
+          speedPxPerSec: effSpeed,
           volume,
           brightness,
           pan,

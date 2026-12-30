@@ -66,8 +66,6 @@ const STARTUP_GATE_HTML = `
 </div>
 `;
 
-const pinchRatios = new Float64Array(2)
-
 // Last pluck event string (kept for backward compat / debugging).
 let lastEvent = ''
 
@@ -146,10 +144,21 @@ function applyTheme(theme: Theme): void {
   renderer?.setThemeColors(colors.accent, colors.primary, colors.secondary, colors.pinch, colors.warm, colors.cool)
 }
 
+/** Format recorder elapsed seconds as m:ss. */
+function formatElapsed(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
 // Keyboard shortcuts: U = undo, R = clear, Space = mute, H = toggle HUD,
 // 1/2/3 = themes, F = fullscreen. Only active while the instrument view is open.
 const handleKeyboard = (e: KeyboardEvent): void => {
   if (view !== 'app') return
+  // Ignore auto-repeat — holding Space would strobe mute on/off, holding R
+  // would spam clear, etc.
+  if (e.repeat) return
   if (e.key === ' ') {
     e.preventDefault()
     const eng = ensureAudioEngine()
@@ -194,10 +203,17 @@ window.addEventListener('keydown', handleKeyboard)
 
 function toggleFullscreen(): void {
   const el = document.getElementById('app') ?? document.body
-  if (!document.fullscreenElement) {
-    void el.requestFullscreen()
-  } else {
-    void document.exitFullscreen()
+  try {
+    if (!document.fullscreenElement) {
+      // requestFullscreen rejects on unsupported elements/browsers (e.g.
+      // iOS Safari on non-video elements) — swallow to avoid unhandled
+      // promise rejections.
+      void el.requestFullscreen()?.catch(() => {})
+    } else {
+      void document.exitFullscreen()?.catch(() => {})
+    }
+  } catch {
+    // Fullscreen API unavailable — non-fatal.
   }
 }
 
@@ -234,11 +250,6 @@ function enableDemoMode(): void {
   tracker = null
 }
 
-
-function updateAudioTelemetry(): void {
-  if (!audioEngine || !hud) return
-  hud.setAudioStatus({ muted: audioEngine.isMuted, voiceCount: audioEngine.activeVoiceCount })
-}
 
 /** Phase 6: play a scale note from demo mode (keyboard or future UI). */
 async function playDemoNote(noteIndex: number): Promise<void> {
@@ -364,6 +375,11 @@ export async function startApp(demo: boolean): Promise<void> {
   appRunning = true
   const epoch = ++loopEpoch
   prevPinchStates = []
+  // Reset per-session runtime state — module vars persist across launches, so
+  // a previous 'error'/'gpu' would otherwise flash in the HUD on entry.
+  cameraState = 'starting'
+  trackerState = 'not-ready'
+  lastEvent = ''
   location.hash = '#app'
 
   // Tear down the landing page (stops the ambient preview).
@@ -429,6 +445,13 @@ export async function startApp(demo: boolean): Promise<void> {
     onBrightnessChange: (value) => {
       setCameraBrightness(value)
     },
+    onPinchChange: (value) => {
+      // Slider 0..1 -> pinchOn 0.08..0.28 (default 0.5 -> 0.18, matching the
+      // tracker's built-in default). pinchOff keeps the standard +0.10 gap;
+      // clampPinchThresholds enforces the minimum separation.
+      const pinchOn = 0.08 + value * 0.2
+      tracker?.setPinchThresholds(pinchOn, pinchOn + 0.1)
+    },
     onClear: () => {
       engine?.clearStrings()
       hud?.setStringsCount(0)
@@ -467,7 +490,7 @@ export async function startApp(demo: boolean): Promise<void> {
             isRecording = true
             controls?.setRecordVisible(true)
             controls?.setRecordActive(true)
-            if (timer) timer.textContent = '0:00'
+            if (timer) timer.textContent = formatElapsed(status.elapsedSeconds)
           } else if (status.state === 'processing') {
             if (timer) timer.textContent = 'processing…'
           } else if (status.state === 'idle') {
@@ -725,6 +748,12 @@ export async function startApp(demo: boolean): Promise<void> {
   // Exit / Home button: cleanly tear down the app and return to the landing page.
   document.getElementById('exit-btn')!.addEventListener('click', () => {
     void stopApp()
+  })
+
+  // Help (?) button: reopen the onboarding overlay. This button previously
+  // had no listener at all — it was completely dead.
+  document.getElementById('help-btn')?.addEventListener('click', () => {
+    onboarding?.reopen()
   })
 
   // Start render loop
