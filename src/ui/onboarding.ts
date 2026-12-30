@@ -188,15 +188,17 @@ export class Onboarding {
 
       content.append(h3, p)
 
-      // SVG only on step 2 (pinch)
+      // SVG only on step 2 (pinch). Append it before content so it is already
+      // a child when inserted; insertBefore(content) would throw NotFoundError
+      // because content has not been attached to stepDiv yet.
       if (i === 1) {
         const svg = document.createElement('div')
         svg.className = 'svg-hand'
         svg.innerHTML = HAND_SVG
-        stepDiv.insertBefore(svg, content)
+        stepDiv.append(svg, content)
+      } else {
+        stepDiv.append(content)
       }
-
-      stepDiv.append(content)
       steps.appendChild(stepDiv)
     }
   }
