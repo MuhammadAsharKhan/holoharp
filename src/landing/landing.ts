@@ -26,6 +26,7 @@ export class Landing {
   private readonly callbacks: LandingCallbacks
   private ambient: AmbientPreview | null = null
   private previewCanvas: HTMLCanvasElement | null = null
+  private ambientCleanup: (() => void) | null = null
   private rafId = 0
   private mounted = false
 
@@ -46,6 +47,10 @@ export class Landing {
   /** Stop the ambient preview and clear the container. */
   unmount(): void {
     this.stopAmbient()
+    this.ambientCleanup?.()
+    this.ambientCleanup = null
+    this.ambient = null
+    this.previewCanvas = null
     this.container.innerHTML = ''
     this.mounted = false
   }
@@ -96,12 +101,17 @@ export class Landing {
     }
 
     try {
-      this.ambient = new AmbientPreview({
-        canvas: this.previewCanvas,
-        width: this.previewCanvas.clientWidth,
-        height: this.previewCanvas.clientHeight,
-      })
-      this.ambient.start()
+      // Respect prefers-reduced-motion: render one static frame, no rAF loop.
+      if (AmbientPreview.prefersReducedMotion()) {
+        this.ambient = null
+      } else {
+        this.ambient = new AmbientPreview({
+          canvas: this.previewCanvas,
+          width: this.previewCanvas.clientWidth,
+          height: this.previewCanvas.clientHeight,
+        })
+        this.ambient.start()
+      }
     } catch {
       // Canvas not supported — leave the hero background static.
       this.ambient = null
@@ -128,7 +138,7 @@ export class Landing {
     window.addEventListener('resize', setSize)
 
     // Store cleanup refs.
-    ;(this.previewCanvas as HTMLCanvasElement & { _lpCleanup?: () => void })._lpCleanup = () => {
+    this.ambientCleanup = () => {
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('resize', setSize)
       this.previewCanvas?.removeEventListener('pointermove', onPointer)
@@ -138,7 +148,7 @@ export class Landing {
   }
 
   private startAmbient(): void {
-    if (this.ambient && this.previewCanvas && !document.hidden) {
+    if (this.mounted && this.ambient && this.previewCanvas && !document.hidden) {
       this.ambient.start()
     }
   }

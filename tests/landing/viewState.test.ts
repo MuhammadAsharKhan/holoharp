@@ -133,7 +133,9 @@ globalThis.document = {
   }),
   createElement: vi.fn((): any => makeEl('div')),
   addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
   querySelector: vi.fn((): any => null),
+  hidden: false,
 } as any
 
 globalThis.localStorage = {

@@ -45,7 +45,9 @@ interface FrameFingertip {
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D
   private readonly video: HTMLVideoElement
-  private readonly tracker: HandTracker
+  // Null in demo mode (no MediaPipe) — all uses are guarded by trackingEnabled
+  // or optional chaining.
+  private readonly tracker: HandTracker | null
   private readonly engine: StringCreationEngine
   private readonly mapping: ReturnType<typeof createCoverFitMapping>
   private readonly updateTelemetry: (snapshot: TelemetrySnapshot, nowMs: number) => void
@@ -79,7 +81,7 @@ export class Renderer {
   constructor(
     ctx: CanvasRenderingContext2D,
     video: HTMLVideoElement,
-    tracker: HandTracker,
+    tracker: HandTracker | null,
     engine: StringCreationEngine,
     mapping: ReturnType<typeof createCoverFitMapping>,
     updateTelemetry: (snapshot: TelemetrySnapshot, nowMs: number) => void,
@@ -208,7 +210,8 @@ export class Renderer {
 
     // --- Tracking + gesture engine -----------------------------------------
     let count = 0
-    if (this.trackingEnabled && this.video.readyState >= 2 && this.video.videoWidth > 0) {
+    const trackedHands = this.tracker?.trackedHands ?? []
+    if (this.trackingEnabled && this.tracker !== null && this.video.readyState >= 2 && this.video.videoWidth > 0) {
       createCoverFitMapping(
         width,
         height,
@@ -229,7 +232,7 @@ export class Renderer {
       }
 
       count = this.tracker.count
-      const tracked = this.tracker.trackedHands
+      const tracked = trackedHands
       const hands: FrameHand[] = []
       const fingertips: FrameFingertip[] = []
       const ratios = this.pinchRatios
@@ -283,13 +286,13 @@ export class Renderer {
     this.particles.draw(this.ctx)
 
     // --- Layer 4: luminous tapered hand skeletons ---------------------------
-    this.hands.draw(this.ctx, this.tracker.trackedHands, count, now)
+    this.hands.draw(this.ctx, trackedHands, count, now)
 
     // --- Layer 5: bloom overlay (bright layers only) ------------------------
     if (this.bloomEnabled) {
       const rawDpr = Math.max(1, window.devicePixelRatio || 1)
       // Cap bloom offscreen resolution on small screens to keep phones fast.
-      const screenDpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
+      const screenDpr = window.innerWidth < 768 ? Math.min(rawDpr, 2) : rawDpr
       // Perf guard may further reduce bloom resolution when FPS is low.
       const bloomDpr = screenDpr * this.bloomDprFactor
       this.bloom.capture(
@@ -298,7 +301,7 @@ export class Renderer {
         bloomDpr,
         () => {
           this.strings.drawFixedBright(this.ctx, strings)
-          this.hands.drawBright(this.ctx, this.tracker.trackedHands, count, now)
+          this.hands.drawBright(this.ctx, trackedHands, count, now)
         },
       )
       this.bloom.composite(this.ctx, width, height, BLOOM_ALPHA)

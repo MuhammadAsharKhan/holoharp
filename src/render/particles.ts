@@ -28,6 +28,7 @@ export class ParticlePool {
   private readonly lifeMaxMs: Float64Array
   private readonly sizes: Float64Array
   private readonly colors: string[]
+  private readonly gravities: Float32Array
   private readonly active: Uint8Array
   private activeCount = 0
   private maxParticles: number
@@ -46,6 +47,7 @@ export class ParticlePool {
     this.lifeMaxMs = new Float64Array(capacity)
     this.sizes = new Float64Array(capacity)
     this.colors = new Array(capacity)
+    this.gravities = new Float32Array(capacity)
     this.active = new Uint8Array(capacity)
   }
 
@@ -53,7 +55,7 @@ export class ParticlePool {
    * Spawn one particle into the first inactive slot.
    * Returns true if spawned, false if the pool is at its hard cap.
    */
-  spawn(x: number, y: number, vx: number, vy: number, lifeMs: number, size: number, color: string): boolean {
+  spawn(x: number, y: number, vx: number, vy: number, lifeMs: number, size: number, color: string, gravityScale = 1): boolean {
     if (this.activeCount >= this.maxParticles) return false
     for (let i = 0; i < this.capacity; i += 1) {
       if (this.active[i] === 0) {
@@ -65,6 +67,7 @@ export class ParticlePool {
         this.lifeMaxMs[i] = lifeMs
         this.sizes[i] = size
         this.colors[i] = color
+        this.gravities[i] = gravityScale
         this.active[i] = 1
         this.activeCount += 1
         return true
@@ -88,7 +91,7 @@ export class ParticlePool {
 
       this.xs[i] = x + vx * dtSeconds
       this.ys[i] = y + vy * dtSeconds
-      vy += this.gravity * dtSeconds
+      vy += this.gravity * this.gravities[i]! * dtSeconds
       life -= dtMs
       this.vy[i] = vy
       this.lifeMs[i] = life

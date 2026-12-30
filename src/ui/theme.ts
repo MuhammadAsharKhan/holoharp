@@ -48,9 +48,26 @@ export const THEME_COLORS: Readonly<Record<Theme, ThemeColors>> = {
 
 const STORAGE_KEY = 'holoharp:theme'
 
+function safeGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Storage unavailable (private mode / sandboxed iframe) — theme still
+    // applies for this session via the in-memory value.
+  }
+}
+
 /** Load theme from localStorage, falling back to 'cyan'. */
 export function loadTheme(): Theme {
-  const stored = localStorage.getItem(STORAGE_KEY)
+  const stored = safeGet(STORAGE_KEY)
   if (stored === 'cyan' || stored === 'amber' || stored === 'violet') {
     return stored
   }
@@ -59,7 +76,7 @@ export function loadTheme(): Theme {
 
 /** Save theme to localStorage. */
 export function saveTheme(theme: Theme): void {
-  localStorage.setItem(STORAGE_KEY, theme)
+  safeSet(STORAGE_KEY, theme)
 }
 
 /** Cycle to the next theme in the list. */

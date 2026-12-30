@@ -15,6 +15,15 @@ export class StringStore {
   private strings = new Map<string, StringRecord>()
   private nextId = 0
   private readonly maxCount = 12
+  private onRemove: ((id: string) => void) | undefined
+  private onClearAll: (() => void) | undefined
+
+  /** Optional listeners fired whenever a string leaves the store
+   *  (delete, undo, FIFO eviction, clear) so render effects can be retired. */
+  setListeners(onRemove: ((id: string) => void) | undefined, onClearAll: (() => void) | undefined): void {
+    this.onRemove = onRemove
+    this.onClearAll = onClearAll
+  }
 
   /** Create a new string with given endpoints and note. */
   addString(p1: { x: number; y: number }, p2: { x: number; y: number }, noteIndex: number, frequency: number, noteName: string): StringRecord {
@@ -23,6 +32,7 @@ export class StringStore {
       const firstKey = this.strings.keys().next().value
       if (firstKey !== undefined) {
         this.strings.delete(firstKey)
+        this.onRemove?.(firstKey)
       }
     }
 
@@ -43,12 +53,16 @@ export class StringStore {
   }
 
   removeString(id: string): boolean {
-    return this.strings.delete(id)
+    const removed = this.strings.delete(id)
+    if (removed) this.onRemove?.(id)
+    return removed
   }
 
   clearStrings(): void {
+    const hadStrings = this.strings.size > 0
     this.strings.clear()
     this.nextId = 0
+    if (hadStrings) this.onClearAll?.()
   }
 
   undoLastString(): void {
@@ -56,6 +70,7 @@ export class StringStore {
     if (keys.length > 0) {
       const lastKey = keys[keys.length - 1]!
       this.strings.delete(lastKey)
+      this.onRemove?.(lastKey)
     }
   }
 

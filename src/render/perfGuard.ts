@@ -81,14 +81,22 @@ export class PerfGuard {
     if (fps < this.lowFpsThreshold) {
       if (this.lowFpsSince === 0) this.lowFpsSince = now
       this.highFpsSince = 0
-      if (this.quality !== 'low' && now - this.lowFpsSince >= this.hysteresisMs) {
-        this.setQuality('low')
+      if (now - this.lowFpsSince >= this.hysteresisMs) {
+        // Step down one quality level at a time: high -> medium -> low.
+        const order: Quality[] = ['high', 'medium', 'low']
+        const next = order[Math.min(order.indexOf(this.quality) + 1, 2)]!
+        this.setQuality(next)
+        this.lowFpsSince = now
       }
     } else if (fps > this.highFpsThreshold) {
       if (this.highFpsSince === 0) this.highFpsSince = now
       this.lowFpsSince = 0
-      if (this.quality !== 'high' && now - this.highFpsSince >= this.hysteresisMs) {
-        this.setQuality('high')
+      if (now - this.highFpsSince >= this.hysteresisMs) {
+        // Step up one quality level at a time: low -> medium -> high.
+        const order: Quality[] = ['high', 'medium', 'low']
+        const next = order[Math.max(order.indexOf(this.quality) - 1, 0)]!
+        this.setQuality(next)
+        this.highFpsSince = now
       }
     } else {
       // In the hysteresis band: hold current quality, reset timers.
@@ -148,6 +156,6 @@ export function isVisibilityPaused(): boolean {
   return visibilityPaused
 }
 
-export function setVisibilityResume(resume: () => void): void {
+export function setVisibilityResume(resume: (() => void) | null): void {
   visibilityResume = resume
 }

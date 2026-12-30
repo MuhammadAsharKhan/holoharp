@@ -22,7 +22,7 @@ export interface ControlsCallbacks {
   readonly onHelp: () => void
 }
 
-const isMobile = () => window.screen.width < 768
+const isMobile = () => window.innerWidth < 768
 
 export class Controls {
   private readonly container: HTMLElement
@@ -176,8 +176,7 @@ export class Controls {
     this.recordBtn.type = 'button'
     this.recordBtn.className = 'dock-btn'
     this.recordBtn.textContent = 'Record'
-    this.recordBtn.setAttribute('aria-label', 'Record clip (Phase 6)')
-    this.recordBtn.setAttribute('disabled', 'true')
+    this.recordBtn.setAttribute('aria-label', 'Record clip')
     this.recordBtn.style.display = 'none'
     this.recordBtn.addEventListener('click', () => this.callbacks.onRecord())
     this.container.appendChild(this.recordBtn)

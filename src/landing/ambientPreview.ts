@@ -27,9 +27,6 @@ const PARTICLE_COUNT = 24
 const STRING_COUNT = 4
 const DPR_CAP = 2
 
-let rafId = 0
-let running = false
-
 /** Convert HSL to CSS string. */
 function hsl(h: number, s: number, l: number): string {
   return `hsl(${h}, ${s}%, ${l}%)`
@@ -48,6 +45,10 @@ export class AmbientPreview {
   private mouseY = -1000
   private time = 0
   private reducedMotion = false
+  // Per-instance loop state (was module-level — a second preview instance
+  // would have shared/cancelled the first one's animation frame).
+  private rafId = 0
+  private running = false
 
   constructor({ canvas, width, height }: AmbientPreviewOptions) {
     this.canvas = canvas
@@ -68,7 +69,9 @@ export class AmbientPreview {
     this.dpr = Math.min(rawDpr, DPR_CAP)
     this.canvas.width = Math.max(1, Math.round(this.width * this.dpr))
     this.canvas.height = Math.max(1, Math.round(this.height * this.dpr))
-    this.ctx.scale(this.dpr, this.dpr)
+    // setTransform (not scale) — scale() accumulates on every resize and would
+    // progressively shrink/distort the drawing after each setSize call.
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
   }
 
   private buildStrings(): void {
@@ -202,24 +205,24 @@ export class AmbientPreview {
 
     this.drawParticles(t)
 
-    if (running) {
-      rafId = requestAnimationFrame((next) => this.render(next))
+    if (this.running) {
+      this.rafId = requestAnimationFrame((next) => this.render(next))
     }
   }
 
   /** Start the animation loop. */
   start(): void {
-    if (running) return
-    running = true
-    rafId = requestAnimationFrame((next) => this.render(next))
+    if (this.running) return
+    this.running = true
+    this.rafId = requestAnimationFrame((next) => this.render(next))
   }
 
   /** Pause the animation (e.g. when tab hidden or reduced motion). */
   pause(): void {
-    running = false
-    if (rafId !== 0) {
-      cancelAnimationFrame(rafId)
-      rafId = 0
+    this.running = false
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId)
+      this.rafId = 0
     }
   }
 

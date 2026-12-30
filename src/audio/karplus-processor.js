@@ -128,10 +128,12 @@ class KarplusProcessor extends AudioWorkletProcessor {
 
       const voiceRms = count > 0 ? Math.sqrt(rms / count) : 0
 
-      // Deactivate voice when it decays below audibility
+      // Deactivate voice when it decays below audibility and tell the main
+      // thread so it can drop the (now silent) node from its voice map.
       if (voiceRms < 1e-4) {
         voice.active = false
         deadVoices.push(voiceId)
+        this.port.postMessage({ type: 'voiceDone', voiceId })
       }
     }
 

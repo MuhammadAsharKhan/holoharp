@@ -46,7 +46,7 @@ export class HUD {
   private readonly collapseToggle: HTMLElement | null
 
   private readonly events: LiveEvent[] = []
-  private collapsed = typeof window !== 'undefined' && window.screen.width < 768
+  private collapsed = typeof window !== 'undefined' && window.innerWidth < 768
   private lastPerfUpdate = -Infinity
   private hidden = false
   private trackerStateText = 'unknown'
@@ -192,12 +192,9 @@ export class HUD {
     if (this.handsNode) this.handsNode.textContent = String(snapshot.hands)
     if (this.pointsNode)
       this.pointsNode.textContent = String(snapshot.hands * 21)
-    if (this.cameraNode)
-      this.cameraNode.textContent = snapshot.cameraState ?? '—'
-    if (this.trackerNode)
-      this.trackerNode.textContent = snapshot.trackerState ?? '—'
-    if (this.readyStateNode)
-      this.readyStateNode.textContent = String(snapshot.videoReadyState ?? 0)
+    // Camera/tracker/readyState are owned by the dedicated setters
+    // (setCameraState/setTrackerState/setReadyState) — the perf snapshot does
+    // not carry them, so writing '—' here would flicker over real values.
 
     // Compact mobile summary: "60 fps · 9 ms · 2 hands · 1 str · GPU".
     const rawTracker = snapshot.trackerState ?? this.trackerStateText

@@ -60,22 +60,28 @@ export async function startCamera(video: HTMLVideoElement): Promise<MediaStream>
     await video.play();
   } catch {
     await new Promise<void>((resolve, reject) => {
+      const cleanup = (): void => {
+        window.removeEventListener('touchstart', onTouch);
+        window.removeEventListener('click', onTouch);
+      };
       const onTouch = async (): Promise<void> => {
         try {
           await video.play();
-          video.removeEventListener('touchstart', onTouch);
-          video.removeEventListener('click', onTouch);
+          cleanup();
           resolve();
         } catch (err) {
+          cleanup();
           reject(err instanceof Error ? err : new Error(String(err)));
         }
       };
-      video.addEventListener('touchstart', onTouch, { once: true, passive: false });
-      video.addEventListener('click', onTouch, { once: true });
+      // Listen on window, not the video element — the canvas overlays the
+      // video and receives all pointer events, so video-level listeners
+      // would never fire and autoplay recovery would be impossible.
+      window.addEventListener('touchstart', onTouch, { once: true, passive: true });
+      window.addEventListener('click', onTouch, { once: true });
       // Fallback: never hang forever if the user never touches again.
       setTimeout(() => {
-        video.removeEventListener('touchstart', onTouch);
-        video.removeEventListener('click', onTouch);
+        cleanup();
         reject(new Error('video.play() could not complete — try tapping the screen.'));
       }, 5000);
     });

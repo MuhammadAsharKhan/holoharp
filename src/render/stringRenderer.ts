@@ -226,6 +226,7 @@ export class StringRenderer {
 
   // Per-string sparkle phase offsets so they don't all twinkle in unison.
   private readonly sparklePhase = new Map<string, number>()
+  private readonly sparkleLastSpawn = new Map<string, number>()
 
   // Lite mode (mobile / low perf): fewer sparkles + smaller starbursts.
   private liteMode = false
@@ -278,12 +279,14 @@ export class StringRenderer {
   retireEffect(stringId: string): void {
     this.effects.delete(stringId)
     this.sparklePhase.delete(stringId)
+    this.sparkleLastSpawn.delete(stringId)
   }
 
   /** Drop all pluck effects (e.g. when all strings are cleared). */
   clearEffects(): void {
     this.effects.clear()
     this.sparklePhase.clear()
+    this.sparkleLastSpawn.clear()
   }
 
   /** Apply theme accent colors to canvas-drawn string elements. */
@@ -461,23 +464,26 @@ export class StringRenderer {
     const nx = (-dy / len)
     const ny = (dx / len)
 
-    // Spawn / refresh sparkles so there are ~sparklesPerString alive per string.
-    const target = this.sparklesPerString
-    // Estimate current alive count for this string is hard; just spawn a few each
-    // frame and let the pool cap handle it. Phase offsets keep twinkle asynchronous.
-    const spawnChance = 0.25
-    const tStep = 1 / target
-    for (let i = 0; i < target; i += 1) {
-      const t = (i + (Math.sin(now * 0.003 + phase + i) * 0.1 + 0.5)) * tStep
-      const tt = Math.max(0, Math.min(1, t))
-      if (Math.random() > spawnChance) continue
+    // Spawn ~sparklesPerString alive shimmer motes per string. Each mote lives
+    // ~600 ms, so the spawn interval is 600/sparklesPerString ms. The old
+    // per-frame loop spawned ~10x too many and saturated the shared pool.
+    let lastSpawn = this.sparkleLastSpawn.get(id)
+    if (lastSpawn === undefined) {
+      lastSpawn = now - (600 / this.sparklesPerString) * Math.random()
+      this.sparkleLastSpawn.set(id, lastSpawn)
+    }
+    const interval = 600 / this.sparklesPerString
+    if (now - lastSpawn >= interval) {
+      this.sparkleLastSpawn.set(id, now)
+      const tt = Math.random()
       const sx = p1.x + dx * tt
       const sy = p1.y + dy * tt
+      // Drift perpendicular to the string slightly; shimmer dust ignores
+      // gravity so it hovers instead of streaking downward.
+      const drift = Math.sin(now * 0.005 + phase) * 0.5
       const life = 400 + Math.random() * 400
       const size = SPARKLE_SIZE * (0.6 + Math.random() * 0.8)
       const color = Math.random() < 0.5 ? '#ffffff' : accent
-      // Drift perpendicular to the string slightly.
-      const drift = (Math.sin(now * 0.005 + i * 7) * 0.5)
       this.sparkles.spawn(
         sx + nx * drift * 3,
         sy + ny * drift * 3,
@@ -486,13 +492,9 @@ export class StringRenderer {
         life,
         size,
         color,
+        0,
       )
     }
-
-    // Draw all sparkles (the pool draws them, but we need per-string z-order so
-    // draw them here directly with additive blending).
-    // NOTE: sparkles are drawn by the pool in renderer.ts via drawParticles.
-    // We only spawn here; the pool draws in the particles layer.
   }
 
   /** Draw the note name label clamped inside the canvas. */
@@ -522,15 +524,18 @@ export class StringRenderer {
       canvasHeight,
     )
 
+    // Background plate drawn source-over (it is dark — 'lighter' would glow).
     ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
     ctx.fillStyle = NOTE_LABEL_BG
     ctx.fillRect(x, y, textWidth, textHeight)
-    ctx.globalAlpha = 1
+    ctx.restore()
+
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
     ctx.fillStyle = NOTE_LABEL_FILL
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(noteName, mx, my + NOTE_LABEL_OFFSET_Y + textHeight / 2)
+    ctx.fillText(noteName, x + textWidth / 2, y + textHeight / 2)
     ctx.restore()
 
     ctx.font = previousFont

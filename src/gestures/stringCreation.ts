@@ -55,6 +55,19 @@ export class StringCreationEngine {
 
   constructor(options: StringCreationEngineOptions) {
     this.options = options
+    // Forward store removals (undo / clear / FIFO eviction) so render effects
+    // and HUD counts stay in sync — these callbacks were previously dead.
+    this.store.setListeners(
+      (id) => this.options.onStringDeleted?.(id),
+      () => this.options.onCleared?.(),
+    )
+  }
+
+  /** Update canvas dimensions used for normalized length → note mapping.
+   *  Called on resize so pitch stays correct after rotation/orientation changes. */
+  setCanvasSize(width: number, height: number): void {
+    this.options.canvasWidth = width
+    this.options.canvasHeight = height
   }
 
   /** Number of fixed strings currently stored. */

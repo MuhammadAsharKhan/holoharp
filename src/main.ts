@@ -99,11 +99,20 @@ let engine: StringCreationEngine | null = null
 let renderer: Renderer | null = null
 
 // Small-screen detection + adaptive DPR cap (perf guard can drop it to 1.0).
+// Uses the viewport (innerWidth), not screen.width — a desktop window can be
+// narrow while the physical display is wide.
 let isMobileScreen = false
 let dprCap = 2
+let perfQualityLow = false
+let visibilityDispose: (() => void) | null = null
 
 function baseDprCap(): number {
   return isMobileScreen ? 1.5 : 2
+}
+
+function refreshViewportFlags(): void {
+  isMobileScreen = window.innerWidth < 768
+  dprCap = perfQualityLow ? 1 : baseDprCap()
 }
 
 // UI components
@@ -146,14 +155,10 @@ const handleKeyboard = (e: KeyboardEvent): void => {
     const eng = ensureAudioEngine()
     eng.setMuted(!eng.isMuted)
     hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
+    controls?.setMuted(eng.isMuted)
     return
   }
-  if (!engine) return
-  if (e.key === 'U') {
-    engine.undoLastString()
-  } else if (e.key === 'R') {
-    engine.clearStrings()
-  } else if (e.key === 'H') {
+  if (e.key === 'H') {
     if (hud) {
       if (hud.isHidden()) {
         hud.show()
@@ -161,6 +166,13 @@ const handleKeyboard = (e: KeyboardEvent): void => {
         hud.hide()
       }
     }
+    return
+  }
+  if (!engine) return
+  if (e.key === 'U') {
+    engine.undoLastString()
+  } else if (e.key === 'R') {
+    engine.clearStrings()
   } else if (e.key === '1' || e.key === '2' || e.key === '3') {
     // In demo mode, keys 1-8 play notes directly.
     if (demoMode?.getEnabled()) {
@@ -191,7 +203,7 @@ function toggleFullscreen(): void {
 
 /** Phase 6: switch to pointer/demo mode when the camera is unavailable. */
 function enableDemoMode(): void {
-  if (!engine || !hud || !scaleStrip) return
+  if (!engine || !hud || !scaleStrip || demoMode) return
   cameraState = 'unsupported'
   const errorBanner = document.getElementById('error-banner')!
   errorBanner.hidden = true
@@ -247,18 +259,27 @@ async function playDemoNote(noteIndex: number): Promise<void> {
   }
 }
 
-// Render loop scheduler: requestVideoFrameCallback (video-synced) with rAF fallback.
+// Render loop liveness: requestVideoFrameCallback cannot be cancelled, so a
+// pending callback can fire after stopApp(). appRunning + a per-session epoch
+// make stale loops die instead of resurrecting on the landing page.
+let appRunning = false
+let loopEpoch = 0
+
+// Render loop scheduler: requestVideoFrameCallback (video-synced) with rAF
+// fallback. Demo mode has no video feed — rvfc would never fire — so it
+// always uses rAF there.
 let scheduled = false
 let animationFrameId = 0
 
 function schedule(step: (now: number) => void): void {
   if (scheduled) return
   scheduled = true
+  const useRaf = demoMode?.getEnabled() === true
   const videoElement = video as HTMLVideoElement & {
     requestVideoFrameCallback?: (cb: FrameRequestCallback) => number
   }
   const rvfc = videoElement.requestVideoFrameCallback
-  if (typeof rvfc === 'function') {
+  if (!useRaf && typeof rvfc === 'function') {
     videoElement.requestVideoFrameCallback(step)
   } else {
     animationFrameId = window.requestAnimationFrame(step)
@@ -277,20 +298,33 @@ function cancelScheduled(): void {
  *  DPR is capped (<= 1.5 mobile, <= 2 desktop) and drops to 1.0 when the
  *  perf guard is in its lowest quality tier. */
 function applySize(): void {
+  refreshViewportFlags()
   const rawDpr = Math.max(1, window.devicePixelRatio || 1)
   const dpr = Math.min(rawDpr, dprCap)
   const width = Math.max(1, Math.round(canvas.clientWidth * dpr))
   const height = Math.max(1, Math.round(canvas.clientHeight * dpr))
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
+  // Keep the gesture engine's normalized length→pitch mapping in sync with
+  // the new backing size (rotation / window resize changes it).
+  engine?.setCanvasSize(canvas.width, canvas.height)
 }
 
-/** Resume the audio context on first user gesture inside the app view. */
+/** Resume the audio context on first user gesture inside the app view.
+ *  Listeners stay attached until the context is actually running — a single
+ *  failed resume (e.g. transient activation loss) must not disable retry. */
 const startAudioOnce = (): void => {
-  void initAudio()
-  window.removeEventListener('click', startAudioOnce)
-  window.removeEventListener('keydown', startAudioOnce)
-  window.removeEventListener('touchstart', startAudioOnce)
+  void initAudio().finally(() => {
+    try {
+      if (!ensureAudioEngine().isSuspended) {
+        window.removeEventListener('click', startAudioOnce)
+        window.removeEventListener('keydown', startAudioOnce)
+        window.removeEventListener('touchstart', startAudioOnce)
+      }
+    } catch {
+      // AudioContext unavailable — keep listeners for a later retry.
+    }
+  })
 }
 
 // Pinch state tracking for live-tracking events.
@@ -320,7 +354,16 @@ export function startLanding(): void {
  *  Launch / Demo Mode click is the valid user gesture for getUserMedia and
  *  AudioContext.resume. Nothing is initialized on landing-page load. */
 export async function startApp(demo: boolean): Promise<void> {
+  // Re-entry guard: "Retry Camera" / error actions can call startApp while the
+  // instrument is already mounted. Tear down first so we never run two render
+  // loops or stack listeners.
+  if (view === 'app') {
+    await stopApp()
+  }
   view = 'app'
+  appRunning = true
+  const epoch = ++loopEpoch
+  prevPinchStates = []
   location.hash = '#app'
 
   // Tear down the landing page (stops the ambient preview).
@@ -373,6 +416,7 @@ export async function startApp(demo: boolean): Promise<void> {
       const eng = ensureAudioEngine()
       eng.setMuted(!eng.isMuted)
       hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
+      controls?.setMuted(eng.isMuted)
     },
     onReverbChange: (value) => {
       try {
@@ -423,16 +467,17 @@ export async function startApp(demo: boolean): Promise<void> {
             isRecording = true
             controls?.setRecordVisible(true)
             controls?.setRecordActive(true)
-            timer!.textContent = '0:00'
+            if (timer) timer.textContent = '0:00'
           } else if (status.state === 'processing') {
-            timer!.textContent = 'processing…'
+            if (timer) timer.textContent = 'processing…'
           } else if (status.state === 'idle') {
             indicator?.setAttribute('hidden', 'true')
             isRecording = false
             controls?.setRecordActive(false)
+            if (timer) timer.textContent = '0:00'
             if (status.blobUrl) {
-              timer!.textContent = 'saved'
-              setTimeout(() => { timer!.textContent = '0:00' }, 1500)
+              // Hand the finished clip to the user as a download.
+              recorder?.downloadClip()
             }
           }
         })
@@ -448,6 +493,12 @@ export async function startApp(demo: boolean): Promise<void> {
     },
   })
 
+  // The record button starts hidden (controls.render) — reveal it up front in
+  // camera mode, otherwise recording is unreachable (it was only ever shown
+  // *while* recording, a chicken-and-egg bug). Demo mode hides it again via
+  // DemoMode.onEnabled → setRecordVisible(false).
+  controls.setRecordVisible(!demo)
+
   const onboardingContainer = document.getElementById('onboarding-container')!
   onboarding = new Onboarding(onboardingContainer, {
     onStart: () => {
@@ -459,8 +510,7 @@ export async function startApp(demo: boolean): Promise<void> {
   })
 
   // Small-screen detection drives DPR caps, lite rendering, and mobile HUD.
-  isMobileScreen = typeof window !== 'undefined' && window.screen.width < 768
-  dprCap = baseDprCap()
+  refreshViewportFlags()
 
   // --- Resize handling (DPR-aware canvas sizing) ---
   resizeObserver = new ResizeObserver(applySize)
@@ -491,7 +541,9 @@ export async function startApp(demo: boolean): Promise<void> {
           'You can still play without the camera:',
         'Use Demo Mode',
         () => {
-          enableDemoMode()
+          // Full demo startup — engine/HUD may not exist yet at this point,
+          // so enableDemoMode() alone would be a no-op.
+          void startApp(true)
         },
       )
       console.error('[HoloHarp] Not a secure context; camera disabled.')
@@ -519,7 +571,7 @@ export async function startApp(demo: boolean): Promise<void> {
       cameraState = 'error'
       const message = error instanceof Error ? error.message : 'Camera startup failed.'
       showError(errorBanner, message, 'Try Demo Mode', () => {
-        enableDemoMode()
+        void startApp(true)
       })
       console.error('[HoloHarp] Camera error:', message)
       return
@@ -541,7 +593,7 @@ export async function startApp(demo: boolean): Promise<void> {
         },
         'Use Demo Mode',
         () => {
-          enableDemoMode()
+          void startApp(true)
         },
       )
       console.error('[HoloHarp] Camera readyState stall: readyState=' + video.readyState)
@@ -567,18 +619,23 @@ export async function startApp(demo: boolean): Promise<void> {
     // Audio will unlock on the first interaction inside the app instead.
   }
 
-  // Initialize hand tracker
-  try {
-    tracker = await HandTracker.create({ videoElement: video, initialMapping: mapping })
-    trackerState = tracker.delegateName
-    console.log(`[HoloHarp] Hand tracker ready: delegate=${trackerState}, model=https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`)
-  } catch (error) {
-    stopCamera(stream)
-    stream = null
-    const message = error instanceof Error ? error.message : 'Hand tracking failed to initialize.'
-    showError(errorBanner, 'Hand tracking failed to initialize: ' + message)
-    console.error('[HoloHarp] Tracker error:', message)
-    return
+  // Initialize hand tracker — skipped entirely in demo mode (no camera, and
+  // loading the MediaPipe model would be wasted bandwidth + a failure point).
+  if (!demo) {
+    try {
+      tracker = await HandTracker.create({ videoElement: video, initialMapping: mapping })
+      trackerState = tracker.delegateName
+      console.log(`[HoloHarp] Hand tracker ready: delegate=${trackerState}, model=https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`)
+    } catch (error) {
+      stopCamera(stream)
+      stream = null
+      const message = error instanceof Error ? error.message : 'Hand tracking failed to initialize.'
+      showError(errorBanner, 'Hand tracking failed to initialize: ' + message, 'Use Demo Mode', () => {
+        void startApp(true)
+      })
+      console.error('[HoloHarp] Tracker error:', message)
+      return
+    }
   }
 
   // Initialize string creation engine
@@ -630,7 +687,7 @@ export async function startApp(demo: boolean): Promise<void> {
   })
 
   // Initialize the Phase 4 renderer
-  renderer = new Renderer(ctx, video, tracker!, engine, mapping, (snapshot, nowMs) => {
+  renderer = new Renderer(ctx, video, tracker, engine, mapping, (snapshot, nowMs) => {
     if (hud) hud.update(snapshot, nowMs)
   })
   rendererReady = true
@@ -646,6 +703,7 @@ export async function startApp(demo: boolean): Promise<void> {
     renderer?.setBloomEnabled?.(!(isMobileScreen || low))
     renderer?.setDetectionIntervalMs?.(isMobileScreen ? (low ? 66 : 33) : low ? 33 : 0)
     setCameraGradeLite(isMobileScreen || low)
+    perfQualityLow = low
     dprCap = low ? 1 : baseDprCap()
     applySize()
     hud?.addEvent({
@@ -672,6 +730,9 @@ export async function startApp(demo: boolean): Promise<void> {
   // Start render loop
   function step(now: number): void {
     scheduled = false
+    // Stale-loop guard: a pending rvfc/rAF from a previous session must not
+    // resurrect rendering after stopApp() (rvfc cannot be cancelled).
+    if (!appRunning || epoch !== loopEpoch) return
     // Pause rendering while the tab is hidden (visibility API).
     if (isVisibilityPaused()) {
       schedule(step)
@@ -734,13 +795,25 @@ export async function startApp(demo: boolean): Promise<void> {
     schedule(step)
   }
 
+  // Phase 6 demo mode: pointer/touch + keyboard, no camera. Enable BEFORE the
+  // first schedule() so the render loop picks rAF — requestVideoFrameCallback
+  // never fires on a video element with no playing stream (demo mode).
+  if (demo) {
+    enableDemoMode()
+  }
+
   // In demo mode there is no camera to wait for; start the full pipeline now.
   if (demo) {
     schedule(step)
   }
 
-  // Resume the render loop when the tab becomes visible again.
-  setVisibilityResume(() => schedule(step))
+  // Resume the render loop when the tab becomes visible again, and pause it
+  // while hidden (guardVisibility drives isVisibilityPaused + the resume cb).
+  visibilityDispose?.()
+  visibilityDispose = guardVisibility(() => {})
+  setVisibilityResume(() => {
+    if (appRunning) schedule(step)
+  })
 
   // Show onboarding if needed (after camera is active).
   onboarding?.showIfNeeded()
@@ -751,11 +824,6 @@ export async function startApp(demo: boolean): Promise<void> {
   window.addEventListener('keydown', startAudioOnce, { once: false })
   window.addEventListener('touchstart', startAudioOnce, { once: false, passive: true })
 
-  // Phase 6 demo mode: pointer/touch + keyboard, no camera.
-  if (demo) {
-    enableDemoMode()
-  }
-
   history.replaceState(null, '', '#app')
 }
 
@@ -765,6 +833,15 @@ export async function startApp(demo: boolean): Promise<void> {
 export async function stopApp(): Promise<void> {
   view = 'landing'
   location.hash = '#landing'
+
+  // 0. Kill the render loop: flag + epoch bump so any pending rvfc/rAF
+  //    callback exits instead of rescheduling itself.
+  appRunning = false
+  loopEpoch += 1
+  visibilityDispose?.()
+  visibilityDispose = null
+  setVisibilityResume(null)
+  prevPinchStates = []
 
   // 1. Stop the render loop.
   cancelScheduled()
@@ -777,6 +854,7 @@ export async function stopApp(): Promise<void> {
       // Ignore teardown errors.
     }
   }
+  recorder?.dispose()
   recorder = null
   isRecording = false
   const recordIndicator = document.getElementById('record-indicator')

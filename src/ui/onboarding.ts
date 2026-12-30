@@ -71,11 +71,15 @@ export class Onboarding {
   private readonly callbacks: OnboardingCallbacks
   private readonly modal: HTMLElement
   private currentStep = 0
+  private nextBtn: HTMLButtonElement | null = null
 
   constructor(container: HTMLElement, callbacks: OnboardingCallbacks) {
     this.container = container
     this.callbacks = callbacks
     this.modal = this.createModal()
+    // Start hidden: showIfNeeded() decides whether to reveal it. Without this
+    // the overlay was visible for every returning (dismissed) user too.
+    this.modal.setAttribute('hidden', '')
     this.container.appendChild(this.modal)
   }
 
@@ -89,6 +93,7 @@ export class Onboarding {
     }
     this.renderStep()
     this.modal.removeAttribute('hidden')
+    this.focusFirstButton()
   }
 
   /** Hide the full-screen overlay. */
@@ -116,6 +121,13 @@ export class Onboarding {
     this.currentStep = 0
     this.renderStep()
     this.modal.removeAttribute('hidden')
+    this.focusFirstButton()
+  }
+
+  private focusFirstButton(): void {
+    // The modal was hidden when createModal() ran, so its initial focus() was
+    // a no-op — move focus in now that it is visible.
+    this.modal.querySelector<HTMLElement>('button')?.focus()
   }
 
   isVisible(): boolean {
@@ -153,6 +165,18 @@ export class Onboarding {
       this.dismiss()
     })
 
+    const nextBtn = document.createElement('button')
+    nextBtn.type = 'button'
+    nextBtn.className = 'modal-btn'
+    nextBtn.textContent = 'Next'
+    nextBtn.addEventListener('click', () => {
+      if (this.currentStep < STEPS.length - 1) {
+        this.currentStep += 1
+        this.renderStep()
+      }
+    })
+    this.nextBtn = nextBtn
+
     const startBtn = document.createElement('button')
     startBtn.type = 'button'
     startBtn.className = 'modal-btn primary'
@@ -162,7 +186,7 @@ export class Onboarding {
       this.dismiss()
     })
 
-    actions.append(skipBtn, startBtn)
+    actions.append(skipBtn, nextBtn, startBtn)
 
     modal.append(title, steps, actions)
     wrapper.append(modal)
@@ -219,5 +243,10 @@ export class Onboarding {
   private renderStep(): void {
     const steps = this.modal.querySelector<HTMLElement>('.modal-steps')
     if (steps) this.renderStepContent(steps)
+    // "Next" only makes sense before the last step; on the last step "Start"
+    // is the forward action.
+    if (this.nextBtn) {
+      this.nextBtn.hidden = this.currentStep >= STEPS.length - 1
+    }
   }
 }

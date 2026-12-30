@@ -316,13 +316,22 @@ export class AudioEngine {
         pan: p,
       })
 
-      this.voices.set(voiceId, { node: workletNode, noteIndex })
+      // The processor reports when its voice decays below audibility — drop
+      // the node from the voice map so activeVoiceCount stays accurate and
+      // dead nodes don't accumulate until voice-stealing.
+      workletNode.port.onmessage = (event: MessageEvent) => {
+        const data = event.data as { type?: string; voiceId?: number } | undefined
+        if (data?.type === 'voiceDone' && data.voiceId === voiceId) {
+          this.voices.delete(voiceId)
+          try {
+            workletNode.disconnect()
+          } catch {
+            // Already disconnected — ignore.
+          }
+        }
+      }
 
-      // Voice auto-removes when it decays (processor handles this)
-      // We don't know the exact duration, so leave it in the map;
-      // the processor signals inactivity by deactivating, but we can't
-      // detect that from the main thread easily. Instead, we rely on
-      // voice stealing to manage capacity.
+      this.voices.set(voiceId, { node: workletNode, noteIndex })
     } else {
       // --- AudioBufferSourceNode fallback path ----------------------------
       const buffer = this.noteBuffers.get(noteIndex)

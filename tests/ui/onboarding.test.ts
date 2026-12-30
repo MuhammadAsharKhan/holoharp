@@ -132,6 +132,9 @@ describe('Onboarding modal', () => {
 
   it('shows the modal when not dismissed', () => {
     const modal = new Onboarding(container, { onStart: vi.fn(), onSkip: vi.fn() })
+    // The modal starts hidden — dismissed users must not see it flash on load.
+    expect(modal.isVisible()).toBe(false)
+    modal.showIfNeeded()
     expect(modal.isVisible()).toBe(true)
     expect(storage.getItem(STORAGE_KEY)).toBeNull()
   })
@@ -140,6 +143,7 @@ describe('Onboarding modal', () => {
     const onSkip = vi.fn()
     const onStart = vi.fn()
     const modal = new Onboarding(container, { onStart, onSkip })
+    modal.showIfNeeded()
     expect(modal.isVisible()).toBe(true)
 
     clickButton('Skip')
@@ -177,6 +181,7 @@ describe('Onboarding modal', () => {
     }
     vi.stubGlobal('localStorage', throwingStorage)
     const modal = new Onboarding(container, { onStart: vi.fn(), onSkip: vi.fn() })
+    modal.showIfNeeded()
     expect(modal.isVisible()).toBe(true)
     clickButton('Skip')
     expect(modal.isVisible()).toBe(false)

@@ -68,7 +68,9 @@ export class ScaleStrip {
 
   private render(): void {
     this.container.replaceChildren()
-    const SCALE_DEGREES = new Set([0, 2, 3, 7, 8]) // C, D, Eb, G, Ab
+    // Every generated note IS a scale tone, so pitch-class membership can't
+    // discriminate. Highlight the octave anchors (C of each octave) instead —
+    // they give the strip visual structure.
 
     for (let i = 0; i < this.notes.length; i += 1) {
       const note = this.notes[i]!
@@ -79,7 +81,7 @@ export class ScaleStrip {
       cell.setAttribute('aria-label', `${note.name} · ${note.freq.toFixed(2)} Hz`)
       cell.setAttribute('data-note-index', String(i))
 
-      if (SCALE_DEGREES.has(note.midi % 12)) {
+      if (note.midi % 12 === 0) {
         cell.classList.add('scale-degree')
       }
 

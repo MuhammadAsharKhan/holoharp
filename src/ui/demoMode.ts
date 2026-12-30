@@ -2,16 +2,16 @@
 //
 // When camera access is denied or unavailable, demo mode lets the user play the
 // harp with mouse/touch on the canvas:
-//   - Drag two pointers apart to stretch and create a string (same state machine
-//     as the hand tracker: IDLE → ARMED → STRETCHING → FROZEN).
-//   - Drag one pointer across strings to pluck them.
-//   - Keys 1–8 play scale notes directly.
+//   - Rest two pointers on the canvas (non-pinching) to arm, then drag them
+//     apart to stretch and create a string (same state machine as the hand
+//     tracker: IDLE → ARMED → STRETCHING → FROZEN).
+//   - Drag a single pointer across strings to pluck them.
+//   - Keys 1–8 play scale notes directly (handled by main.ts).
 //
 // The demo reuses StringCreationEngine.update() with synthetic hand data, so no
-// gesture logic is duplicated. The audio engine is driven directly for key
-// presses and for pluck events emitted by the engine.
+// gesture logic is duplicated. engine.update() is pumped once per frame by the
+// main render loop (step() in main.ts calls demoMode.tick()).
 
-import { NOTES } from '../audio/scale'
 import { getAudioEngine } from '../audio/audioEngine'
 import { StringCreationEngine } from '../gestures/stringCreation'
 import { HUD } from './hud'
@@ -22,6 +22,13 @@ export interface DemoModeCallbacks {
   onDisabled: () => void
 }
 
+interface DemoPointer {
+  x: number
+  y: number
+  /** Latched once the pointer has dragged > ~6 px — maps to "pinching". */
+  moved: boolean
+}
+
 export class DemoMode {
   private readonly canvas: HTMLCanvasElement
   private readonly callbacks: DemoModeCallbacks
@@ -30,9 +37,36 @@ export class DemoMode {
   private readonly scaleStrip: ScaleStrip
 
   private enabled = false
-  private rafId = 0
-  private pointers = new Map<number, { x: number; y: number; down: boolean }>()
+  private pointers = new Map<number, DemoPointer>()
   private audioStarted = false
+
+  // Bound listeners so they can be removed cleanly on disable.
+  private readonly onDown = (e: PointerEvent): void => {
+    try {
+      this.canvas.setPointerCapture(e.pointerId)
+    } catch {
+      // Pointer capture can fail for synthetic/mouse events — non-fatal.
+    }
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: false })
+    this.ensureAudio()
+  }
+  private readonly onMove = (e: PointerEvent): void => {
+    const p = this.pointers.get(e.pointerId)
+    if (!p) return
+    const dx = e.clientX - p.x
+    const dy = e.clientY - p.y
+    if (dx * dx + dy * dy > 36) p.moved = true
+    p.x = e.clientX
+    p.y = e.clientY
+  }
+  private readonly onUp = (e: PointerEvent): void => {
+    this.pointers.delete(e.pointerId)
+    try {
+      this.canvas.releasePointerCapture(e.pointerId)
+    } catch {
+      // Ignore release errors for pointers that were never captured.
+    }
+  }
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -48,23 +82,21 @@ export class DemoMode {
     this.callbacks = callbacks
   }
 
-  /** Enable demo mode: attach pointer listeners and start the frame pump. */
+  /** Enable demo mode: attach pointer listeners. Frame pumping comes from main.ts. */
   enable(): void {
     if (this.enabled) return
     this.enabled = true
     this.canvas.style.cursor = 'crosshair'
     this.attachPointerListeners()
-    this.startFramePump()
     this.callbacks.onEnabled()
   }
 
-  /** Disable demo mode: remove listeners and stop the frame pump. */
+  /** Disable demo mode: remove listeners and clear pointer state. */
   disable(): void {
     if (!this.enabled) return
     this.enabled = false
     this.canvas.style.cursor = ''
     this.detachPointerListeners()
-    this.stopFramePump()
     this.pointers.clear()
     this.callbacks.onDisabled()
   }
@@ -74,64 +106,19 @@ export class DemoMode {
   }
 
   private attachPointerListeners(): void {
-    const onDown = (e: PointerEvent) => {
-      this.canvas.setPointerCapture(e.pointerId)
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, down: true })
-      this.ensureAudio()
-    }
-    const onMove = (e: PointerEvent) => {
-      const p = this.pointers.get(e.pointerId)
-      if (!p) return
-      p.x = e.clientX
-      p.y = e.clientY
-    }
-    const onUp = (e: PointerEvent) => {
-      this.pointers.get(e.pointerId) && (this.pointers.get(e.pointerId)!.down = false)
-      this.pointers.delete(e.pointerId)
-      try { this.canvas.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
-    }
-
-    this.canvas.addEventListener('pointerdown', onDown)
-    this.canvas.addEventListener('pointermove', onMove, { passive: true })
-    this.canvas.addEventListener('pointerup', onUp)
-    this.canvas.addEventListener('pointercancel', onUp)
-    this.canvas.addEventListener('pointerleave', onUp)
-
-    // Keys 1-8 play scale notes directly.
-    const onKey = (e: KeyboardEvent) => {
-      if (!this.enabled) return
-      const key = e.key
-      if (key >= '1' && key <= '8') {
-        e.preventDefault()
-        this.playNote(parseInt(key, 10) - 1)
-      }
-    }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', onKey)
-    }
-    ;(this as any)._keyHandler = onKey
+    this.canvas.addEventListener('pointerdown', this.onDown)
+    this.canvas.addEventListener('pointermove', this.onMove, { passive: true })
+    this.canvas.addEventListener('pointerup', this.onUp)
+    this.canvas.addEventListener('pointercancel', this.onUp)
+    this.canvas.addEventListener('pointerleave', this.onUp)
   }
 
   private detachPointerListeners(): void {
-    if (typeof window === 'undefined') return
-    window.removeEventListener('keydown', (this as any)._keyHandler)
-    ;(this as any)._keyHandler = undefined
-  }
-
-  private startFramePump(): void {
-    if (typeof requestAnimationFrame === 'undefined') return
-    const pump = (now: number): void => {
-      if (!this.enabled) return
-      this.tick(now)
-      this.rafId = requestAnimationFrame(pump)
-    }
-    this.rafId = requestAnimationFrame(pump)
-  }
-
-  private stopFramePump(): void {
-    if (typeof cancelAnimationFrame === 'undefined' || this.rafId === 0) return
-    cancelAnimationFrame(this.rafId)
-    this.rafId = 0
+    this.canvas.removeEventListener('pointerdown', this.onDown)
+    this.canvas.removeEventListener('pointermove', this.onMove)
+    this.canvas.removeEventListener('pointerup', this.onUp)
+    this.canvas.removeEventListener('pointercancel', this.onUp)
+    this.canvas.removeEventListener('pointerleave', this.onUp)
   }
 
   /** Convert pointer coords to canvas backing-space coords. */
@@ -142,13 +129,18 @@ export class DemoMode {
     return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY }
   }
 
-  /** Synthesize hand data from active pointers and run the gesture engine (called each frame). */
+  /** Synthesize hand data from active pointers and run the gesture engine.
+   *  Called once per frame by the main render loop. */
   tick(now: number): void {
     const hands = []
     const fingertips = []
+    // Pinch requires at least two pointers AND a deliberate drag, so resting
+    // touches arm the engine (non-pinching) instead of pinching immediately.
+    // A single pointer can therefore never pinch — it plucks strings freely.
+    const canPinch = this.pointers.size >= 2
     for (const [id, p] of this.pointers) {
       const pt = this.toCanvas(p.x, p.y)
-      hands.push({ id, pinch: p.down, indexTip: { x: pt.x, y: pt.y } })
+      hands.push({ id, pinch: canPinch && p.moved, indexTip: { x: pt.x, y: pt.y } })
       for (const tipId of [8, 12, 16]) {
         fingertips.push({ id, tip: tipId, x: pt.x, y: pt.y, now })
       }
@@ -156,29 +148,15 @@ export class DemoMode {
     this.engine.update(hands, fingertips, now)
   }
 
-  private playNote(noteIndex: number): void {
+  private ensureAudio(): void {
+    if (this.audioStarted) return
     try {
       const eng = getAudioEngine()
       if (eng.isSuspended) {
         void eng.resume()
       }
-      eng.playNote(noteIndex, 1.0, 1.0, 0)
-      this.scaleStrip?.setActive(noteIndex)
-      this.hud?.addEvent({
-        type: 'pluck',
-        text: `key  →  play ${NOTES[noteIndex]!.name}`,
-        now: performance.now(),
-      })
     } catch {
-      // Audio not ready yet
-    }
-  }
-
-  private ensureAudio(): void {
-    if (this.audioStarted) return
-    const eng = getAudioEngine()
-    if (eng.isSuspended) {
-      void eng.resume()
+      // Audio may be unavailable; it retries on later gestures anyway.
     }
     this.audioStarted = true
   }
