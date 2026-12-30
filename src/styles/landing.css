@@ -1,1 +1,217 @@
-/* Landing screen styles (rebuilt in Phase 5). */
+/* ============================================================
+   Landing page: one centred screen with seven thin strings.
+   ============================================================ */
+
+.landing {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--black);
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  padding-top: calc(var(--space-2) + env(safe-area-inset-top, 0px));
+  padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+}
+
+.landing-strings {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.landing-string {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--white);
+  opacity: var(--landing-string-opacity, 0.18);
+  will-change: opacity, transform;
+}
+
+.landing-string.is-plucked {
+  animation: landing-string-pluck var(--landing-pluck-ms, 600ms) ease-out;
+}
+
+@keyframes landing-string-pluck {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  12% {
+    opacity: 1;
+    transform: translateX(var(--landing-vibration, 2px));
+  }
+  24% {
+    transform: translateX(calc(var(--landing-vibration, 2px) * -1));
+  }
+  36% {
+    transform: translateX(calc(var(--landing-vibration, 2px) * 0.7));
+  }
+  48% {
+    transform: translateX(calc(var(--landing-vibration, 2px) * -0.5));
+  }
+  60% {
+    transform: translateX(calc(var(--landing-vibration, 2px) * 0.3));
+  }
+  72% {
+    transform: translateX(calc(var(--landing-vibration, 2px) * -0.15));
+  }
+  100% {
+    opacity: var(--landing-string-opacity, 0.18);
+    transform: translateX(0);
+  }
+}
+
+@keyframes landing-string-settle {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: var(--landing-string-opacity, 0.18);
+  }
+}
+
+.landing-header,
+.landing-main,
+.landing-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.landing-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.landing-wordmark {
+  color: var(--white);
+  font-family: var(--font-body);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.landing-howto-btn {
+  margin-right: calc(var(--space-1) * -1);
+}
+
+.landing-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  width: 100%;
+  text-align: center;
+}
+
+.landing-main h1 {
+  max-width: 14ch;
+  color: var(--white);
+}
+
+.landing-lede {
+  max-width: 46ch;
+  color: var(--grey-text);
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.landing-footer {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  text-align: center;
+}
+
+.landing-footer p {
+  color: var(--grey-text);
+  max-width: none;
+}
+
+/* ---- How to play panel ---- */
+
+.howto-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--space-3) + env(safe-area-inset-top, 0px)) calc(var(--space-3) + env(safe-area-inset-right, 0px)) calc(var(--space-3) + env(safe-area-inset-bottom, 0px)) calc(var(--space-3) + env(safe-area-inset-left, 0px));
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.howto-panel {
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.howto-panel h2 {
+  color: var(--white);
+}
+
+.howto-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.howto-steps p {
+  max-width: none;
+  color: var(--grey-text);
+}
+
+.howto-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+@media (max-width: 480px) {
+  .landing {
+    padding-right: calc(var(--space-2) + env(safe-area-inset-right, 0px));
+    padding-left: calc(var(--space-2) + env(safe-area-inset-left, 0px));
+  }
+
+  .landing-main {
+    gap: var(--space-2);
+  }
+
+  .howto-panel {
+    padding: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-string.is-plucked {
+    animation: landing-string-settle var(--landing-pluck-ms, 600ms) linear;
+  }
+}

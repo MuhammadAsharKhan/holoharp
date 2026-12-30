@@ -151,6 +151,37 @@ export let HAND_INDEX_DOT_RADIUS_CSS_PX = 4
 /** 0..1: black overlay over the grayscale camera. 0.6 leaves about 40% brightness. */
 export let CAMERA_DIM_ALPHA = 0.6
 
+// ---- Settings sliders ----
+
+/** Ratio: pinch-on value at the low end of the Settings pinch slider. */
+export let SETTINGS_PINCH_MIN_ON_RATIO = 0.08
+
+/** Ratio: pinch-on value at the high end of the Settings pinch slider. */
+export let SETTINGS_PINCH_MAX_ON_RATIO = 0.28
+
+/** Ratio: pinch-off stays this much above pinch-on. */
+export let SETTINGS_PINCH_OFF_GAP = 0.1
+
+/** Multiplier: camera brightness at the low end of the Settings brightness slider. */
+export let SETTINGS_BRIGHTNESS_MIN = 0.7
+
+/** Multiplier: camera brightness at the high end of the Settings brightness slider. */
+export let SETTINGS_BRIGHTNESS_MAX = 1.3
+
+// ---- Landing page strings ----
+
+/** Landing page: number of thin vertical strings behind the text. */
+export let LANDING_STRING_COUNT = 7
+
+/** 0..1: idle opacity of landing strings behind the text. */
+export let LANDING_STRING_OPACITY = 0.18
+
+/** ms: landing string vibration/settle time after a pointer crosses it. */
+export let LANDING_STRING_PLUCK_MS = 600
+
+/** CSS px: sideways vibration amplitude of a landing string. */
+export let LANDING_STRING_VIBRATION_CSS_PX = 2
+
 // ---- Hit testing ----
 
 /** Short sides: fingertip distance from a string that shows the hover glint. */
@@ -576,6 +607,15 @@ for (const [key, get, set] of [
   ['HAND_LINE_OPACITY', () => HAND_LINE_OPACITY, (v: number) => { HAND_LINE_OPACITY = v }],
   ['HAND_INDEX_DOT_RADIUS_CSS_PX', () => HAND_INDEX_DOT_RADIUS_CSS_PX, (v: number) => { HAND_INDEX_DOT_RADIUS_CSS_PX = v }],
   ['CAMERA_DIM_ALPHA', () => CAMERA_DIM_ALPHA, (v: number) => { CAMERA_DIM_ALPHA = v }],
+  ['SETTINGS_PINCH_MIN_ON_RATIO', () => SETTINGS_PINCH_MIN_ON_RATIO, (v: number) => { SETTINGS_PINCH_MIN_ON_RATIO = v }],
+  ['SETTINGS_PINCH_MAX_ON_RATIO', () => SETTINGS_PINCH_MAX_ON_RATIO, (v: number) => { SETTINGS_PINCH_MAX_ON_RATIO = v }],
+  ['SETTINGS_PINCH_OFF_GAP', () => SETTINGS_PINCH_OFF_GAP, (v: number) => { SETTINGS_PINCH_OFF_GAP = v }],
+  ['SETTINGS_BRIGHTNESS_MIN', () => SETTINGS_BRIGHTNESS_MIN, (v: number) => { SETTINGS_BRIGHTNESS_MIN = v }],
+  ['SETTINGS_BRIGHTNESS_MAX', () => SETTINGS_BRIGHTNESS_MAX, (v: number) => { SETTINGS_BRIGHTNESS_MAX = v }],
+  ['LANDING_STRING_COUNT', () => LANDING_STRING_COUNT, (v: number) => { LANDING_STRING_COUNT = v }],
+  ['LANDING_STRING_OPACITY', () => LANDING_STRING_OPACITY, (v: number) => { LANDING_STRING_OPACITY = v }],
+  ['LANDING_STRING_PLUCK_MS', () => LANDING_STRING_PLUCK_MS, (v: number) => { LANDING_STRING_PLUCK_MS = v }],
+  ['LANDING_STRING_VIBRATION_CSS_PX', () => LANDING_STRING_VIBRATION_CSS_PX, (v: number) => { LANDING_STRING_VIBRATION_CSS_PX = v }],
   ['HOVER_RADIUS', () => HOVER_RADIUS, (v: number) => { HOVER_RADIUS = v }],
   ['DELETE_PROGRESS_RADIUS_PX', () => DELETE_PROGRESS_RADIUS_PX, (v: number) => { DELETE_PROGRESS_RADIUS_PX = v }],
   ['DELETE_PROGRESS_WIDTH_PX', () => DELETE_PROGRESS_WIDTH_PX, (v: number) => { DELETE_PROGRESS_WIDTH_PX = v }],

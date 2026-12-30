@@ -49,3 +49,14 @@ Checks run: `npm run typecheck`, full `npm run test`, `npm run build`, and produ
 - New visual tunables live in `src/config/feel.ts` (600 ms fade, 15% min length, string/hand/camera sizes and opacities).
 
 Checks run: `npm run typecheck` (0), `npm run test` (26 files, 205 tests), `npm run build` (0).
+
+## Phase 5: Landing page — done
+
+- Rebuilt `src/landing/landing.ts` and `src/styles/landing.css` from empty. Deleted `src/landing/ambientPreview.ts` and the old illustration, right column, keyboard shortcut table, and multi-section page.
+- One `100dvh` screen with exact copy: `Play strings in the air.`, the camera/hand paragraph, `Open camera`, `Play with mouse` (`Play with touch` on coarse-pointer/touch screens), and `Your video stays on your device.`
+- Seven 1px white vertical strings at 18% opacity behind the text; text and buttons stay above them and strings have `pointer-events: none`. Pointer/finger crossings make that string vibrate, go 100% white and settle in 600 ms. With `prefers-reduced-motion`, only opacity changes. After the first tap/click the crossing also plays the string's note through the shared audio engine; mounting the page does not create an AudioContext.
+- `How to play` opens a black 1px-border panel with three short sentences and a `Close` button. Closes by button, Escape, and clicking outside.
+- New landing tunables are in `src/config/feel.ts` (7 strings, 18% opacity, 600 ms, vibration amplitude).
+- Added `tests/landing/landing.dom.test.ts` (jsdom) for exact copy, 7 strings, How to play open/close paths, first-tap audio unlock, crossing pluck, and touch label. Updated the landing tests in `tests/landing/viewState.test.ts`.
+
+Checks run: `npm run typecheck` (0), focused landing tests (10 passed), full `npm run test`, `npm run build`.

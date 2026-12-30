@@ -1,336 +1,302 @@
-// HoloHarp — Landing Page module.
-//
-// Renders the landing page (hero, how-to-play, controls, privacy, colophon) into
-// a container element. Manages the ambient canvas preview and wires up "Launch
-// instrument" / "Try without camera" buttons.
-//
-// The landing page intentionally does NOT initialize the webcam, MediaPipe
-// WASM/model, or AudioContext. Those are started lazily by the host (main.ts)
-// when the user clicks Launch or Demo Mode — a valid user gesture for
-// getUserMedia + AudioContext.resume().
-//
-// View state ("landing" | "app") is owned by main.ts; this module only renders
-// the landing UI and reports button clicks via callbacks.
+/**
+ * Landing page: one centered screen with seven thin white strings behind the
+ * copy. Paths are pure HTML/CSS; crossing a string makes it vibrate, turn
+ * white and settle in about 600 ms. After the first tap or click it also plays
+ * a note with the shared audio engine.
+ */
 
-import { AmbientPreview } from './ambientPreview'
+import {
+  DEFAULT_SCALE_ID,
+  getNotesForScale,
+  type NoteInfo,
+} from '../audio/scale'
+import { getAudioEngine } from '../audio/audioEngine'
+import { selectHarpNoteIndices } from '../state/harpLayout'
+import {
+  LANDING_STRING_COUNT,
+  LANDING_STRING_OPACITY,
+  LANDING_STRING_PLUCK_MS,
+  LANDING_STRING_VIBRATION_CSS_PX,
+} from '../config/feel'
 
 export interface LandingCallbacks {
-  /** User clicked "Launch instrument" — host should start camera + audio + app. */
+  /** User clicked "Open camera". */
   onLaunch: () => void
-  /** User clicked "Try without camera" — host should start app in demo mode (no camera). */
+  /** User clicked "Play with mouse" / "Play with touch". */
   onDemoMode: () => void
+}
+
+export const LANDING_COPY = {
+  title: 'Play strings in the air.',
+  body:
+    'HoloHarp uses your camera to follow your hands. Sweep a finger across a string to hear it, or pinch with both hands and pull to make a new one.',
+  launch: 'Open camera',
+  demoMouse: 'Play with mouse',
+  demoTouch: 'Play with touch',
+  privacy: 'Your video stays on your device.',
+  howTo: 'How to play',
+  howToSteps: [
+    'Pinch thumb and index on both hands and pull apart to make a string.',
+    'Let go to keep it in place.',
+    'Sweep a finger across a string to hear it.',
+  ],
+  close: 'Close',
+} as const
+
+function prefersTouch(): boolean {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      if (window.matchMedia('(pointer: coarse)').matches) return true
+    }
+    if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 0) {
+      return true
+    }
+  } catch {
+    // Fall back to the desktop label.
+  }
+  return false
+}
+
+function buildLandingHTML(touch: boolean): string {
+  const lineCount = Math.max(1, Math.round(LANDING_STRING_COUNT))
+  let strings = ''
+  for (let i = 0; i < lineCount; i += 1) {
+    const percent = ((i + 1) / (lineCount + 1)) * 100
+    strings += `<span class="landing-string" data-string-index="${i}" style="left:${percent.toFixed(4)}%"></span>`
+  }
+  const demoLabel = touch ? LANDING_COPY.demoTouch : LANDING_COPY.demoMouse
+  const steps = LANDING_COPY.howToSteps.map((sentence) => `<p>${sentence}</p>`).join('')
+  return `
+  <div class="landing" data-landing>
+    <div class="landing-strings" aria-hidden="true">${strings}</div>
+    <header class="landing-header">
+      <span class="landing-wordmark">HoloHarp</span>
+      <button type="button" class="btn-text landing-howto-btn" data-action="how-to">${LANDING_COPY.howTo}</button>
+    </header>
+    <main class="landing-main">
+      <h1>${LANDING_COPY.title}</h1>
+      <p class="landing-lede">${LANDING_COPY.body}</p>
+      <div class="landing-actions">
+        <button type="button" class="btn btn-primary" data-action="launch">${LANDING_COPY.launch}</button>
+        <button type="button" class="btn btn-secondary" data-action="demo">${demoLabel}</button>
+      </div>
+    </main>
+    <footer class="landing-footer">
+      <p class="small">${LANDING_COPY.privacy}</p>
+    </footer>
+  </div>
+  <div class="howto-overlay" data-howto-overlay hidden>
+    <section class="howto-panel panel" role="dialog" aria-modal="true" aria-labelledby="howto-title" tabindex="-1">
+      <h2 id="howto-title">${LANDING_COPY.howTo}</h2>
+      <div class="howto-steps">${steps}</div>
+      <div class="howto-actions">
+        <button type="button" class="btn btn-secondary" data-howto-close>${LANDING_COPY.close}</button>
+      </div>
+    </section>
+  </div>`
 }
 
 export class Landing {
   private readonly container: HTMLElement
   private readonly callbacks: LandingCallbacks
-  private ambient: AmbientPreview | null = null
-  private previewCanvas: HTMLCanvasElement | null = null
-  private ambientCleanup: (() => void) | null = null
-  private rafId = 0
   private mounted = false
+
+  private stringEls: HTMLElement[] = []
+  private howtoOverlay: HTMLElement | null = null
+  private howtoPanel: HTMLElement | null = null
+  private closeButton: HTMLElement | null = null
+  private howtoButton: HTMLElement | null = null
+  private howtoOpen = false
+  private lastFocus: HTMLElement | null = null
+
+  private readonly notes: ReadonlyArray<NoteInfo>
+  private readonly stringNoteIndices: number[]
+  private readonly pointerX = new Map<number, number>()
+  private audioUnlocked = false
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    this.pointerX.set(e.pointerId, e.clientX)
+    this.unlockAudio()
+  }
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    if (this.howtoOpen) return
+    const prev = this.pointerX.get(e.pointerId)
+    const x = e.clientX
+    this.pointerX.set(e.pointerId, x)
+    if (prev === undefined || prev === x) return
+
+    const rect = this.container.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const count = this.stringEls.length
+    const direction = x > prev ? 1 : -1
+    const indices: number[] = []
+    for (let i = 0; i < count; i += 1) {
+      const fraction = (i + 1) / (count + 1)
+      const lineX = rect.left + fraction * rect.width
+      const crossed =
+        (prev < lineX && x >= lineX) || (prev > lineX && x <= lineX)
+      if (crossed) indices.push(i)
+    }
+    if (direction < 0) indices.reverse()
+    for (const index of indices) this.pluckString(index)
+  }
+  private readonly onPointerEnd = (e: PointerEvent): void => {
+    this.pointerX.delete(e.pointerId)
+  }
+  private readonly onRootClick = (): void => {
+    this.unlockAudio()
+  }
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && this.howtoOpen) {
+      e.preventDefault()
+      this.closeHowTo()
+    }
+  }
+  private readonly onOverlayClick = (e: MouseEvent): void => {
+    if (e.target === this.howtoOverlay) this.closeHowTo()
+  }
 
   constructor(container: HTMLElement, callbacks: LandingCallbacks) {
     this.container = container
     this.callbacks = callbacks
+    this.notes = getNotesForScale(DEFAULT_SCALE_ID)
+    this.stringNoteIndices = selectHarpNoteIndices(
+      this.notes.length,
+      Math.max(1, Math.round(LANDING_STRING_COUNT)),
+    )
   }
 
-  /** Render the landing page HTML and attach event listeners. */
   mount(): void {
     if (this.mounted) return
-    this.container.innerHTML = LANDING_HTML
-    this.wireButtons()
-    this.initAmbientPreview()
+    this.container.innerHTML = buildLandingHTML(prefersTouch())
+    const style = this.container.style as CSSStyleDeclaration | undefined
+    style?.setProperty?.('--landing-string-opacity', String(LANDING_STRING_OPACITY))
+    style?.setProperty?.('--landing-pluck-ms', `${LANDING_STRING_PLUCK_MS}ms`)
+    style?.setProperty?.(
+      '--landing-vibration',
+      `${LANDING_STRING_VIBRATION_CSS_PX}px`,
+    )
+
+    this.stringEls = Array.from(
+      this.container.querySelectorAll<HTMLElement>('[data-string-index]'),
+    )
+    this.howtoOverlay = this.container.querySelector<HTMLElement>('[data-howto-overlay]')
+    this.howtoPanel = this.container.querySelector<HTMLElement>('.howto-panel')
+    this.closeButton = this.container.querySelector<HTMLElement>('[data-howto-close]')
+    this.howtoButton = this.container.querySelector<HTMLElement>('[data-action="how-to"]')
+
+    this.container
+      .querySelectorAll<HTMLElement>('[data-action="launch"]')
+      .forEach((control) => {
+        control.addEventListener('click', (e) => {
+          e.preventDefault()
+          this.callbacks.onLaunch()
+        })
+      })
+    this.container
+      .querySelectorAll<HTMLElement>('[data-action="demo"]')
+      .forEach((control) => {
+        control.addEventListener('click', (e) => {
+          e.preventDefault()
+          this.callbacks.onDemoMode()
+        })
+      })
+    this.howtoButton?.addEventListener('click', (e) => {
+      e.preventDefault()
+      this.openHowTo()
+    })
+    this.closeButton?.addEventListener('click', (e) => {
+      e.preventDefault()
+      this.closeHowTo()
+    })
+    this.howtoOverlay?.addEventListener('click', this.onOverlayClick)
+
+    const root = this.container.querySelector<HTMLElement>('[data-landing]') ?? this.container
+    root.addEventListener('pointerdown', this.onPointerDown, { passive: true })
+    root.addEventListener('pointermove', this.onPointerMove, { passive: true })
+    root.addEventListener('pointerup', this.onPointerEnd, { passive: true })
+    root.addEventListener('pointercancel', this.onPointerEnd, { passive: true })
+    root.addEventListener('pointerleave', this.onPointerEnd, { passive: true })
+    root.addEventListener('click', this.onRootClick, { passive: true })
+    if (typeof document !== 'undefined') {
+      document.addEventListener('keydown', this.onKeyDown)
+    }
+
     this.mounted = true
   }
 
-  /** Stop the ambient preview and clear the container. */
   unmount(): void {
-    this.stopAmbient()
-    this.ambientCleanup?.()
-    this.ambientCleanup = null
-    this.ambient = null
-    this.previewCanvas = null
+    if (!this.mounted) return
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('keydown', this.onKeyDown)
+    }
     this.container.innerHTML = ''
+    this.stringEls = []
+    this.howtoOverlay = null
+    this.howtoPanel = null
+    this.closeButton = null
+    this.howtoButton = null
+    this.howtoOpen = false
+    this.pointerX.clear()
     this.mounted = false
   }
 
-  private wireButtons(): void {
-    const launchControls = this.container.querySelectorAll<HTMLElement>('[data-action="launch"]')
-    const demoControls = this.container.querySelectorAll<HTMLElement>('[data-action="demo"]')
-    const manualLink = this.container.querySelector<HTMLAnchorElement>('[data-action="manual"]')
-    const controlsLink = this.container.querySelector<HTMLAnchorElement>('[data-action="controls"]')
-    const homeLink = this.container.querySelector<HTMLAnchorElement>('.wordmark')
-    const manualTarget = this.container.querySelector<HTMLElement>('#how-to-play')
-    const controlsTarget = this.container.querySelector<HTMLElement>('#controls')
-    const homeTarget = this.container.querySelector<HTMLElement>('#home')
-
-    launchControls.forEach((control) => {
-      control.addEventListener('click', (e) => {
-        e.preventDefault()
-        this.callbacks.onLaunch()
-      })
-    })
-
-    demoControls.forEach((control) => {
-      control.addEventListener('click', (e) => {
-        e.preventDefault()
-        this.callbacks.onDemoMode()
-      })
-    })
-
-    manualLink?.addEventListener('click', (e) => {
-      e.preventDefault()
-      manualTarget?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-
-    controlsLink?.addEventListener('click', (e) => {
-      e.preventDefault()
-      controlsTarget?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-
-    homeLink?.addEventListener('click', (e) => {
-      e.preventDefault()
-      if (typeof window.scrollTo === 'function') {
-        window.scrollTo({ top: 0, behavior: 'smooth' })
-      } else {
-        homeTarget?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }
-    })
-
-    // Dismiss any startup error banner action buttons (defensive).
-    this.container.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement
-      if (target.matches('[data-dismiss="error"]')) {
-        const banner = target.closest('.startup-error')
-        if (banner instanceof HTMLElement) banner.hidden = true
-      }
-    })
-  }
-
-  private initAmbientPreview(): void {
-    this.previewCanvas = this.container.querySelector<HTMLCanvasElement>('#ambient-preview')
-    if (!this.previewCanvas) return
-
-    const setSize = () => {
-      const rect = this.previewCanvas!.getBoundingClientRect()
-      this.ambient?.setSize(rect.width, rect.height)
-    }
-
+  private unlockAudio(): void {
+    if (this.audioUnlocked) return
+    this.audioUnlocked = true
     try {
-      // Respect prefers-reduced-motion: render one static frame, no rAF loop.
-      if (AmbientPreview.prefersReducedMotion()) {
-        this.ambient = null
-      } else {
-        this.ambient = new AmbientPreview({
-          canvas: this.previewCanvas,
-          width: this.previewCanvas.clientWidth,
-          height: this.previewCanvas.clientHeight,
+      const engine = getAudioEngine()
+      engine.setNotes(this.notes)
+      if (engine.isSuspended) {
+        void engine.resume().catch(() => {
+          // Next gesture retries.
         })
-        this.ambient.start()
       }
     } catch {
-      // Canvas not supported — leave the hero background static.
-      this.ambient = null
+      // Web Audio unavailable — the strings still animate.
     }
+  }
 
-    // Pointer interaction for subtle particle repulsion.
-    const onPointer = (e: PointerEvent) => {
-      if (!this.ambient || !this.previewCanvas) return
-      const rect = this.previewCanvas.getBoundingClientRect()
-      this.ambient.setPointer(e.clientX - rect.left, e.clientY - rect.top)
+  private pluckString(index: number): void {
+    const el = this.stringEls[index]
+    if (el !== undefined) {
+      el.classList.remove('is-plucked')
+      // Restart the CSS animation for repeated crossings.
+      void el.offsetWidth
+      el.classList.add('is-plucked')
     }
-    this.previewCanvas.addEventListener('pointermove', onPointer, { passive: true })
-
-    // Pause when hidden / tab inactive.
-    const onVisibility = () => {
-      if (document.hidden) {
-        this.stopAmbient()
-      } else {
-        this.startAmbient()
+    if (!this.audioUnlocked) return
+    try {
+      const engine = getAudioEngine()
+      const noteIndex = this.stringNoteIndices[index] ?? 0
+      if (engine.isSuspended) {
+        void engine.resume().catch(() => {})
       }
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-
-    window.addEventListener('resize', setSize)
-
-    // Store cleanup refs.
-    this.ambientCleanup = () => {
-      document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('resize', setSize)
-      this.previewCanvas?.removeEventListener('pointermove', onPointer)
-    }
-
-    setSize()
-  }
-
-  private startAmbient(): void {
-    if (this.mounted && this.ambient && this.previewCanvas && !document.hidden) {
-      this.ambient.start()
+      const pan = Math.max(-1, Math.min(1, ((index + 1) / (this.stringEls.length + 1)) * 2 - 1))
+      engine.playNote(noteIndex, 0.75, 1.0, pan, `landing-${index}`)
+    } catch {
+      // Web Audio unavailable — keep the visual only.
     }
   }
 
-  private stopAmbient(): void {
-    this.ambient?.pause()
+  private openHowTo(): void {
+    if (this.howtoOpen || this.howtoOverlay === null) return
+    this.howtoOpen = true
+    this.lastFocus = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+    this.howtoOverlay.hidden = false
+    this.closeButton?.focus()
+  }
+
+  private closeHowTo(): void {
+    if (!this.howtoOpen || this.howtoOverlay === null) return
+    this.howtoOpen = false
+    this.howtoOverlay.hidden = true
+    this.lastFocus?.focus?.()
+    this.lastFocus = null
+  }
+
+  /** Test hook: is the How to play panel open? */
+  isHowToOpen(): boolean {
+    return this.howtoOpen
   }
 }
-
-/** Landing page HTML — editorial, restrained, instrument-maker style. */
-const LANDING_HTML = `
-<nav class="top-nav" aria-label="Main navigation">
-  <a href="#" class="wordmark" aria-label="HoloHarp home">HoloHarp</a>
-  <div class="nav-links">
-    <a href="#how-to-play" data-action="manual">How to play</a>
-    <a href="#controls" data-action="controls">Controls</a>
-    <a href="#launch" class="btn btn-primary" data-action="launch">Launch instrument</a>
-  </div>
-</nav>
-
-<header class="hero" id="home" aria-label="Hero section">
-  <div class="hero-bg"></div>
-  <canvas id="ambient-preview" class="hero-canvas" aria-hidden="true"></canvas>
-
-  <div class="hero-inner">
-    <div class="hero-copy">
-      <h1>Make strings with your hands.</h1>
-      <p class="lead">
-        HoloHarp turns your hands into a playable set of strings in the browser.
-        Pinch to stretch one, release to leave it hanging, then sweep a
-        fingertip through it to sound a note.
-      </p>
-      <div class="hero-actions">
-        <button type="button" class="btn btn-primary" data-action="launch">Launch instrument</button>
-        <a href="#" class="btn btn-outline" data-action="demo">Try without camera</a>
-      </div>
-    </div>
-
-    <div class="hero-figure">
-      <div class="figure-frame">
-        <div class="figure-svg" aria-label="Instrument view figure">
-          <svg viewBox="0 0 420 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Instrument view: camera viewport with two pinched hands and a stretched string">
-            <!-- Camera viewport frame -->
-            <rect x="20" y="20" width="380" height="230" fill="none" stroke="var(--lp-ink)" stroke-width="2" rx="8"/>
-            <rect x="30" y="32" width="110" height="22" fill="var(--lp-panel)" rx="4"/>
-            <circle cx="65" cy="43" r="3" fill="var(--lp-ink)"/>
-
-            <!-- Left hand outline -->
-            <g stroke="var(--lp-ink)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M 80 200 L 90 180 L 120 150"/>
-              <path d="M 95 175 L 100 165 L 105 155 L 110 150"/>
-              <path d="M 110 170 L 110 155 L 110 140 L 110 130"/>
-              <path d="M 125 170 L 125 155 L 125 140 L 125 130"/>
-              <path d="M 140 170 L 140 155 L 140 140 L 140 130"/>
-            </g>
-            <!-- Left hand landmark dots (21) -->
-            <g fill="var(--lp-ink)">
-              <circle cx="80" cy="200" r="2.5"/><circle cx="90" cy="180" r="2.5"/><circle cx="100" cy="170" r="2.5"/><circle cx="110" cy="160" r="2.5"/><circle cx="120" cy="150" r="2.5"/>
-              <circle cx="95" cy="175" r="2.5"/><circle cx="100" cy="165" r="2.5"/><circle cx="105" cy="155" r="2.5"/><circle cx="110" cy="150" r="2.5"/>
-              <circle cx="110" cy="170" r="2.5"/><circle cx="110" cy="155" r="2.5"/><circle cx="110" cy="140" r="2.5"/><circle cx="110" cy="130" r="2.5"/>
-              <circle cx="125" cy="170" r="2.5"/><circle cx="125" cy="155" r="2.5"/><circle cx="125" cy="140" r="2.5"/><circle cx="125" cy="130" r="2.5"/>
-              <circle cx="140" cy="170" r="2.5"/><circle cx="140" cy="155" r="2.5"/><circle cx="140" cy="140" r="2.5"/><circle cx="140" cy="130" r="2.5"/>
-            </g>
-
-            <!-- Right hand outline -->
-            <g stroke="var(--lp-ink)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M 340 200 L 330 180 L 300 150"/>
-              <path d="M 325 175 L 320 165 L 315 155 L 310 150"/>
-              <path d="M 310 170 L 310 155 L 310 140 L 310 130"/>
-              <path d="M 295 170 L 295 155 L 295 140 L 295 130"/>
-              <path d="M 280 170 L 280 155 L 280 140 L 280 130"/>
-            </g>
-            <!-- Right hand landmark dots (21) -->
-            <g fill="var(--lp-ink)">
-              <circle cx="340" cy="200" r="2.5"/><circle cx="330" cy="180" r="2.5"/><circle cx="320" cy="170" r="2.5"/><circle cx="310" cy="160" r="2.5"/><circle cx="300" cy="150" r="2.5"/>
-              <circle cx="325" cy="175" r="2.5"/><circle cx="320" cy="165" r="2.5"/><circle cx="315" cy="155" r="2.5"/><circle cx="310" cy="150" r="2.5"/>
-              <circle cx="310" cy="170" r="2.5"/><circle cx="310" cy="155" r="2.5"/><circle cx="310" cy="140" r="2.5"/><circle cx="310" cy="130" r="2.5"/>
-              <circle cx="295" cy="170" r="2.5"/><circle cx="295" cy="155" r="2.5"/><circle cx="295" cy="140" r="2.5"/><circle cx="295" cy="130" r="2.5"/>
-              <circle cx="280" cy="170" r="2.5"/><circle cx="280" cy="155" r="2.5"/><circle cx="280" cy="140" r="2.5"/><circle cx="280" cy="130" r="2.5"/>
-            </g>
-
-            <!-- Stretched string between index fingertips -->
-            <path d="M 110 150 Q 210 80 310 150" fill="none" stroke="var(--lp-accent)" stroke-width="2.5"/>
-
-            <!-- Sweep / pluck mark with spark lines -->
-            <path d="M 150 140 Q 180 110 210 140" fill="none" stroke="var(--lp-ink-soft)" stroke-width="1.5" opacity="0.7"/>
-            <path d="M 230 145 Q 260 115 290 145" fill="none" stroke="var(--lp-ink-soft)" stroke-width="1.5" opacity="0.7"/>
-
-            <!-- Telemetry strip -->
-            <rect x="20" y="268" width="380" height="32" fill="var(--lp-panel)" rx="6"/>
-            <text x="40" y="290" font-family="var(--lp-font-mono)" font-size="11" fill="var(--lp-ink)">Eb4 &middot; Karplus-Strong &middot; 21 landmarks/hand</text>
-          </svg>
-        </div>
-      </div>
-      <p class="figure-caption">Stretched string held between both hands; sweep a fingertip across to pluck a synthesized note.</p>
-    </div>
-  </div>
-</header>
-
-<section id="how-to-play" aria-labelledby="how-to-play-title">
-  <div class="section">
-    <h2 id="how-to-play-title">How to play</h2>
-    <ol class="steps">
-      <li>
-        <p>Pinch thumb and index fingertip together on both hands at the same time to pull out a string.</p>
-      </li>
-      <li>
-        <p>Release either pinch to lock the string in place. It stays suspended until you clear or undo it.</p>
-      </li>
-      <li>
-        <p>Sweep a fingertip across any fixed string. Faster flicks play louder and brighter. String length sets pitch, low on long spans and high on short ones.</p>
-      </li>
-    </ol>
-    <p class="note">
-      Adjust pinch sensitivity in the app if the gesture feels too strict or too loose.
-    </p>
-  </div>
-</section>
-
-<section id="controls" aria-labelledby="controls-title">
-  <div class="section">
-    <h2 id="controls-title">Controls</h2>
-    <table class="key-table">
-      <caption>Keyboard shortcuts, active inside the instrument.</caption>
-      <thead>
-        <tr><th>Key</th><th>Action</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><kbd>Space</kbd></td><td>Mute / unmute audio.</td></tr>
-        <tr><td><kbd>R</kbd></td><td>Clear all strings.</td></tr>
-        <tr><td><kbd>U</kbd></td><td>Undo the last string.</td></tr>
-        <tr><td><kbd>H</kbd></td><td>Hide or show the HUD telemetry panel.</td></tr>
-        <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Cycle color theme.</td></tr>
-        <tr><td><kbd>F</kbd></td><td>Toggle fullscreen.</td></tr>
-      </tbody>
-    </table>
-    <p class="note">
-      The dock inside the app also includes reverb, camera brightness, and a WebM clip recorder.
-    </p>
-  </div>
-</section>
-
-<section id="privacy" aria-labelledby="privacy-title">
-  <div class="section">
-    <h2 id="privacy-title">Camera, audio, and privacy</h2>
-    <p>
-      Camera permission is required for hand tracking. Video stays on your device
-      and is never uploaded. It works on HTTPS in modern desktop and mobile
-      browsers.
-    </p>
-    <p>
-      Sound is synthesized live in the browser with Web Audio. On phones, tap once
-      inside the app to unlock audio. If the camera is blocked or unavailable, use
-      Demo Mode to drag strings with a mouse or touch.
-    </p>
-  </div>
-</section>
-
-<footer class="colophon" aria-label="Colophon">
-  <div class="section">
-    <hr />
-    <p>
-      Built with MediaPipe Hand Landmarker, Web Audio, Canvas 2D, and Vite.
-      <a href="https://github.com/MuhammadAsharKhan/holoharp" target="_blank" rel="noopener noreferrer">Source on GitHub</a>.
-    </p>
-  </div>
-</footer>
-`
