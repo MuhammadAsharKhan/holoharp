@@ -136,7 +136,15 @@ export class AudioEngine {
       throw new Error('Web Audio API is not available in this browser')
     }
 
-    this.audioContext = new AudioContextCtor({ sampleRate: SAMPLE_RATE })
+    try {
+      this.audioContext = new AudioContextCtor({ sampleRate: SAMPLE_RATE })
+    } catch {
+      // Some browsers reject the sampleRate option — fall back to default.
+      this.audioContext = new AudioContextCtor()
+    }
+    // Always render/schedule at the context's ACTUAL rate so pitch is correct
+    // even when the requested rate was ignored.
+    const sr = this.audioContext.sampleRate
 
     // --- Build audio graph -----------------------------------------------
     this.dryGain = this.audioContext.createGain()
@@ -146,18 +154,12 @@ export class AudioEngine {
     this.reverbSend.gain.value = REVERB_SEND
 
     this.convolver = this.audioContext.createConvolver()
-    this.convolver.buffer = this.audioContext.createBuffer(
-      1,
-      generateReverbIR(SAMPLE_RATE, REVERB_DURATION_SECONDS).length,
-      SAMPLE_RATE,
-    )
-    // Fill convolver buffer with the IR
+    const irData = generateReverbIR(sr, REVERB_DURATION_SECONDS) as Float32Array<ArrayBuffer>
     const irBuffer = this.audioContext.createBuffer(
       1,
-      generateReverbIR(SAMPLE_RATE, REVERB_DURATION_SECONDS).length,
-      SAMPLE_RATE,
+      irData.length,
+      sr,
     )
-    const irData = generateReverbIR(SAMPLE_RATE, REVERB_DURATION_SECONDS) as Float32Array<ArrayBuffer>
     irBuffer.copyToChannel(irData, 0)
     this.convolver.buffer = irBuffer
 
@@ -230,10 +232,11 @@ export class AudioEngine {
   /** Pre-render Karplus-Strong buffers for every scale note (fallback mode). */
   private preRenderBuffers(): void {
     const duration = 2.0 // seconds per note buffer
+    const sr = this.audioContext.sampleRate
     for (let i = 0; i < NOTES.length; i += 1) {
       const note = NOTES[i]!
       const buffer = renderKarplusStrong(note.freq, {
-        sampleRate: SAMPLE_RATE,
+        sampleRate: sr,
         duration,
         velocity: 1.0,
         brightness: 1.0,
@@ -241,7 +244,7 @@ export class AudioEngine {
       const audioBuffer = this.audioContext.createBuffer(
         1,
         buffer.length,
-        SAMPLE_RATE,
+        sr,
       )
       audioBuffer.copyToChannel(buffer as Float32Array<ArrayBuffer>, 0)
       this.noteBuffers.set(i, audioBuffer)
@@ -258,6 +261,8 @@ export class AudioEngine {
     if (oldest) {
       if ('stop' in oldest.node) {
         oldest.node.stop()
+      } else if (oldest.node instanceof AudioWorkletNode) {
+        oldest.node.port.postMessage({ type: 'noteOff', voiceId: oldestId })
       }
       oldest.node.disconnect()
       this.voices.delete(oldestId)
@@ -293,7 +298,7 @@ export class AudioEngine {
       const workletNode = new AudioWorkletNode(
         this.audioContext,
         'karplus-processor',
-        { numberOfOutputs: 2, channelCount: 2 },
+        { numberOfOutputs: 1, outputChannelCount: [2] },
       )
 
       // Connect worklet → dry gain → sum bus
@@ -326,13 +331,16 @@ export class AudioEngine {
       const source = this.audioContext.createBufferSource()
       source.buffer = buffer
 
-      // Apply playback rate for fine pitch (buffer rendered at base frequency)
-      source.playbackRate.value = 1.0
+      // Per-voice gain so pluck velocity is audible (buffers render at full
+      // velocity; sqrt gives a natural loudness curve).
+      const voiceGain = this.audioContext.createGain()
+      voiceGain.gain.value = Math.sqrt(Math.max(0.05, vel))
 
-      // Connect source → dry gain → sum bus
-      source.connect(this.dryGain)
-      // Connect source → reverb send → convolver → wet → sum bus
-      source.connect(this.reverbSend)
+      // Connect source -> voice gain -> dry gain -> sum bus
+      source.connect(voiceGain)
+      voiceGain.connect(this.dryGain)
+      // Connect source -> voice gain -> reverb send -> convolver -> wet -> sum bus
+      voiceGain.connect(this.reverbSend)
 
       source.start(now)
 
@@ -347,10 +355,17 @@ export class AudioEngine {
 
   /** Stop all voices immediately. */
   stopAllVoices(): void {
-    for (const [, voice] of this.voices) {
+    let sentClear = false
+    for (const [voiceId, voice] of this.voices) {
       try {
         if ('stop' in voice.node) {
           voice.node.stop()
+        } else if (voice.node instanceof AudioWorkletNode) {
+          voice.node.port.postMessage({ type: 'noteOff', voiceId })
+          if (!sentClear) {
+            voice.node.port.postMessage({ type: 'clear' })
+            sentClear = true
+          }
         }
       } catch {
         // Ignore errors on already-stopped nodes

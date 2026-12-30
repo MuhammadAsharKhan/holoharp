@@ -46,8 +46,8 @@ export class StringCreationEngine {
   private fingerPrevPositions = new Map<string, { x: number; y: number; now: number }>()
   private lastIndexTips = new Map<number, { x: number; y: number }>() // handId -> last valid index tip
   private pluckSuppressFrames = 0 // suppress pluck detection for N frames after a freeze
-  private pendingRelease = false
-  private releaseTimestamp = 0
+  private frozenAt = 0
+  private sawBothHandsReleased = false
   /** Cached endpoints of the currently stretching (active) string, canvas px. Null when not stretching. */
   private cachedStretch: { p0: { x: number; y: number }; p1: { x: number; y: number } } | null = null
 
@@ -88,11 +88,6 @@ export class StringCreationEngine {
     fingertips: Array<{ id: number; tip: number; x: number; y: number; now: number }>,
     now: number,
   ): void {
-    // No-op if state is FROZEN and nothing to do
-    if (this.state === 'FROZEN' && !this.pendingRelease) {
-      return
-    }
-
     const pinchingHandIds: number[] = []
     const nonPinchingHandIds: number[] = []
     for (const h of hands) {
@@ -148,7 +143,6 @@ export class StringCreationEngine {
           const initial1 = this.getHandIndexTip(hand1Id, hands)
 
           this.state = 'STRETCHING'
-          this.pendingRelease = false
           // No string created yet — endpoints will be updated each frame
         }
         break
@@ -182,9 +176,11 @@ export class StringCreationEngine {
         if (!hand0Pinching || !hand1Pinching) {
           // Either hand released -> FROZE string
           this.state = 'FROZEN'
+          this.frozenAt = now
+          this.sawBothHandsReleased = false
           this.cachedStretch = null
-          this.pendingRelease = true
-          this.releaseTimestamp = now
+          this.handSlots.clear()
+          this.lastIndexTips.clear()
 
           // Compute string from current endpoints
           const p0 = tip0!
@@ -223,32 +219,19 @@ export class StringCreationEngine {
       }
 
       case 'FROZEN': {
-        // If the release cooldown expired, transition to ARMED without running
-        // pluck detection on the transition frame — stale fingertip positions
-        // against a string whose cooldown has lapsed would otherwise cause a
-        // spurious pluck.
-        if (this.pendingRelease && now - this.releaseTimestamp > 220) {
-          this.pendingRelease = false
-          this.state = 'ARMED'
-          this.cachedStretch = null
-          this.handSlots.clear()
-          this.fingerPrevPositions.clear()
-          this.lastIndexTips.clear()
-          break
-        }
-
-        // Pluck detection runs against fixed strings while the string is frozen.
+        // Pluck detection stays active while frozen so strings can be played
+        // at any time — no gesture is required to return to a playable state.
         this.trackFingertips(hands, fingertips, now)
 
-        // If both hands are re-pinching after freeze, go back to ARMED/STRETCHING
-        const pinchingCount = hands.filter(function (h) { return h.pinch }).length
-        if (pinchingCount >= 2 && !this.pendingRelease) {
-          // Check that both hands were non-pinching before starting new string
-          const wasNonPinchingBefore = nonPinchingHandIds.length >= 2
-          if (wasNonPinchingBefore) {
-            this.state = 'IDLE'
-            // Will re-enter ARMED/STRETCHING on next frame
-          }
+        // Re-pinch with both hands to stretch a new string. Allowed once both
+        // hands have been seen released, or after a short grace period so a
+        // continuously-held pinch can never deadlock string creation.
+        if (nonPinchingHandIds.length >= 2) {
+          this.sawBothHandsReleased = true
+        }
+        const ready = this.sawBothHandsReleased || now - this.frozenAt > 400
+        if (pinchingHandIds.length >= 2 && ready) {
+          this.beginStretch(hands)
         }
         break
       }
@@ -288,13 +271,29 @@ export class StringCreationEngine {
     this.options.onStringCreated?.(record)
 
     this.state = 'FROZEN'
+    this.frozenAt = now
+    this.sawBothHandsReleased = false
     this.cachedStretch = null
-    this.pendingRelease = true
-    this.releaseTimestamp = now
     this.handSlots.clear()
     this.fingerPrevPositions.clear()
     this.lastIndexTips.clear()
     this.pluckSuppressFrames = 2
+  }
+
+  /** Enter STRETCHING with the two pinching hands assigned to slots 0 and 1. */
+  private beginStretch(hands: Array<{ id: number; pinch: boolean; indexTip: { x: number; y: number } }>): void {
+    const sorted = hands
+      .filter(function (h) { return h.pinch })
+      .map(function (h) { return h.id })
+      .sort()
+    if (sorted.length < 2) return
+    this.handSlots.clear()
+    this.handSlots.set(sorted[0]!, 0)
+    this.handSlots.set(sorted[1]!, 1)
+    this.fingerPrevPositions.clear()
+    this.lastIndexTips.clear()
+    this.cachedStretch = null
+    this.state = 'STRETCHING'
   }
 
   /** Get the index tip for a given hand ID, or undefined if not found. */
@@ -376,25 +375,27 @@ export class StringCreationEngine {
       }
 
       // b) Proximity fallback: fingertip within 18 px of the string segment and moving.
+      const distTip = distanceToSegment(tip, string.p1, string.p2)
       let near = false
+      let tapped = false
       if (!crossed) {
-        const dx = string.p2.x - string.p1.x
-        const dy = string.p2.y - string.p1.y
-        const lenSq = dx * dx + dy * dy
-        const t = ((tip.x - string.p1.x) * dx + (tip.y - string.p1.y) * dy) / (lenSq + 0.001)
-        const tClamped = Math.max(0, Math.min(1, t))
-        const closestX = string.p1.x + tClamped * dx
-        const closestY = string.p1.y + tClamped * dy
-        const dist = Math.hypot(tip.x - closestX, tip.y - closestY)
-        near = dist < 18 && speedPxPerSec > 80
+        near = distTip < 18 && speedPxPerSec > 80
+        // Tap fallback: fingertip was far from the string and is now touching
+        // it — a slow press/dab still plucks, even without a fast crossing.
+        if (!near && prev) {
+          const distPrev = distanceToSegment(prev, string.p1, string.p2)
+          tapped = distPrev > 30 && distTip < 16
+        }
       }
 
-      if (crossed || near) {
+      if (crossed || near || tapped) {
         // Pluck hit! Use the tip as the hit point (string wobble/impact uses it).
         const freq = string.frequency
         const noteName = string.noteName
-        const volume = Math.max(0.15, Math.min(1, speedPxPerSec / 2500))
-        const brightness = Math.max(0.6, Math.min(1.5, 0.6 + speedPxPerSec / 3500))
+        // Taps get a minimum effective speed so they are audible, not silent.
+        const effSpeed = tapped ? Math.max(speedPxPerSec, 700) : speedPxPerSec
+        const volume = Math.max(0.15, Math.min(1, effSpeed / 2500))
+        const brightness = Math.max(0.6, Math.min(1.5, 0.6 + effSpeed / 3500))
         const pan = Math.max(-1, Math.min(1, (tip.x / this.options.canvasWidth) * 2 - 1))
 
         this.options.onPluck?.({
@@ -416,6 +417,22 @@ export class StringCreationEngine {
       }
     }
   }
+}
+
+/** Distance from point p to segment (a,b). */
+function distanceToSegment(
+  p: { x: number; y: number },
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const lenSq = dx * dx + dy * dy
+  const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (lenSq + 0.001)
+  const tClamped = Math.max(0, Math.min(1, t))
+  const closestX = a.x + tClamped * dx
+  const closestY = a.y + tClamped * dy
+  return Math.hypot(p.x - closestX, p.y - closestY)
 }
 
 /** 2D cross product of (q-p) x (r-p). */

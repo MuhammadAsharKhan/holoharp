@@ -7,29 +7,17 @@
  *
  * Stereo output: each voice is panned between left and right using
  * equal-power panning.
+ *
+ * NOTE: This file is served to AudioWorklet.addModule() raw — it must stay
+ * plain JavaScript (no TypeScript syntax).
  */
 
-interface Voice {
-  readonly id: number
-  frequency: number
-  delayLine: Float32Array
-  readPos: number
-  xPrev: number // all-pass state
-  yPrev: number // all-pass state
-  loopCoeff: number
-  gain: number // velocity-scaled amplitude
-  panL: number // left gain (equal-power)
-  panR: number // right gain (equal-power)
-  active: boolean
-}
-
 class KarplusProcessor extends AudioWorkletProcessor {
-  private voices = new Map<number, Voice>()
-
   constructor() {
     super()
+    this.voices = new Map()
 
-    this.port.onmessage = (event: MessageEvent) => {
+    this.port.onmessage = (event) => {
       const msg = event.data
       switch (msg.type) {
         case 'noteOn': {
@@ -86,14 +74,10 @@ class KarplusProcessor extends AudioWorkletProcessor {
     }
   }
 
-  process(
-    inputs: Float32Array[][],
-    outputs: Float32Array[][],
-    parameters: Record<string, Float32Array>,
-  ): boolean {
-    const output = outputs[0]!
-    const outL = output[0]!
-    const outR = output[1]!
+  process(inputs, outputs, parameters) {
+    const output = outputs[0]
+    const outL = output[0]
+    const outR = output[1]
 
     const sampleRate = this.sampleRate
 
@@ -103,7 +87,7 @@ class KarplusProcessor extends AudioWorkletProcessor {
       outR[i] = 0
     }
 
-    const deadVoices: number[] = []
+    const deadVoices = []
 
     for (const [voiceId, voice] of this.voices) {
       if (!voice.active) {
