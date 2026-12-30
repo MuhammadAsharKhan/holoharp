@@ -13,6 +13,7 @@ import {
 import type { PinchPersistenceState, PinchResult } from './pinch';
 import { OneEuroLandmarkFilter } from './oneEuroFilter';
 import {
+  DETECTION_INPUT_MAX_DIM_PX,
   HAND_LOST_GRACE_MS,
   ONE_EURO_BETA,
   ONE_EURO_D_CUTOFF,
@@ -82,6 +83,9 @@ export class HandTracker {
   private pinchOff = PINCH_OFF_RATIO;
   private handCount = 0;
   private inferenceTimeMs = 0;
+  /** Reused downscale target so detectForVideo never sees a full-res frame. */
+  private inferenceCanvas: HTMLCanvasElement | null = null;
+  private inferenceContext: CanvasRenderingContext2D | null = null;
   private readonly matcher = new StableHandMatcher();
   private readonly wristPoints: Point2D[] = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
   private readonly handIds = new Int32Array(MAX_HANDS);
@@ -183,10 +187,36 @@ export class HandTracker {
     const timestampMs = Math.max(nowMs, this.lastTimestampMs + 0.001);
     this.lastTimestampMs = timestampMs;
     const startedAt = performance.now();
-    const result = this.landmarker.detectForVideo(video, timestampMs);
+    const result = this.landmarker.detectForVideo(this.inferenceSource(video), timestampMs);
     this.inferenceTimeMs = performance.now() - startedAt;
     this.updateHands(result.landmarks, result.handedness, nowMs);
     return true;
+  }
+
+  /**
+   * Frame handed to MediaPipe. Full-res webcam frames cost real inference
+   * time, so frames larger than DETECTION_INPUT_MAX_DIM_PX on the long side
+   * are drawn into a reused canvas first; landmark coords stay normalized.
+   */
+  private inferenceSource(video: HTMLVideoElement): HTMLVideoElement | HTMLCanvasElement {
+    const maxDim = Math.max(1, DETECTION_INPUT_MAX_DIM_PX);
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!(vw > 0) || !(vh > 0) || Math.max(vw, vh) <= maxDim) return video;
+
+    const scale = maxDim / Math.max(vw, vh);
+    const w = Math.max(1, Math.round(vw * scale));
+    const h = Math.max(1, Math.round(vh * scale));
+    if (!this.inferenceCanvas) {
+      this.inferenceCanvas = document.createElement('canvas');
+      this.inferenceContext = this.inferenceCanvas.getContext('2d');
+    }
+    if (this.inferenceCanvas.width !== w || this.inferenceCanvas.height !== h) {
+      this.inferenceCanvas.width = w;
+      this.inferenceCanvas.height = h;
+    }
+    this.inferenceContext!.drawImage(video, 0, 0, w, h);
+    return this.inferenceCanvas;
   }
 
   private createHandState(id: number): HandState {

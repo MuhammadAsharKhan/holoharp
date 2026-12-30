@@ -209,6 +209,9 @@ export let DETECTION_INTERVAL_MOBILE_LOW_MS = 66
 /** ms: minimum interval between detection attempts on desktop at low quality. */
 export let DETECTION_INTERVAL_DESKTOP_LOW_MS = 33
 
+/** px: longest side of the frame handed to MediaPipe; larger frames are downscaled first. */
+export let DETECTION_INPUT_MAX_DIM_PX = 640
+
 // ---- Hand smoothing and pinch stability ----
 
 /** Hz: One Euro minimum cutoff; lower smooths jitter more when the hand is still. */
@@ -557,6 +560,7 @@ for (const [key, get, set] of [
   ['DETECTION_INTERVAL_MOBILE_MS', () => DETECTION_INTERVAL_MOBILE_MS, (v: number) => { DETECTION_INTERVAL_MOBILE_MS = v }],
   ['DETECTION_INTERVAL_MOBILE_LOW_MS', () => DETECTION_INTERVAL_MOBILE_LOW_MS, (v: number) => { DETECTION_INTERVAL_MOBILE_LOW_MS = v }],
   ['DETECTION_INTERVAL_DESKTOP_LOW_MS', () => DETECTION_INTERVAL_DESKTOP_LOW_MS, (v: number) => { DETECTION_INTERVAL_DESKTOP_LOW_MS = v }],
+  ['DETECTION_INPUT_MAX_DIM_PX', () => DETECTION_INPUT_MAX_DIM_PX, (v: number) => { DETECTION_INPUT_MAX_DIM_PX = v }],
   ['ONE_EURO_MIN_CUTOFF', () => ONE_EURO_MIN_CUTOFF, (v: number) => { ONE_EURO_MIN_CUTOFF = v }],
   ['ONE_EURO_BETA', () => ONE_EURO_BETA, (v: number) => { ONE_EURO_BETA = v }],
   ['ONE_EURO_D_CUTOFF', () => ONE_EURO_D_CUTOFF, (v: number) => { ONE_EURO_D_CUTOFF = v }],
