@@ -335,9 +335,12 @@ export class Renderer {
       }
     }
 
+    // Canvas device px per CSS px — string/label sizes are authored in CSS px.
+    const pxUnit = canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1
+
     // --- Layer 2: fixed strings (glow, orbs, pluck rings, labels) ----------
     const strings = this.engine.allStrings
-    this.strings.drawFixedStrings(this.ctx, strings, now, width, height)
+    this.strings.drawFixedStrings(this.ctx, strings, now, width, height, pxUnit)
 
     // --- Sparkle dust along strings + hover glint ---------------------------
     this.strings.updateSparkles(dt)
@@ -346,7 +349,7 @@ export class Renderer {
 
     // --- Layer 3: active string (stretching beam + note preview) -----------
     // Sparkle/starburst particles live inside StringRenderer's own pool.
-    this.strings.drawActiveString(this.ctx, this.engine.activeStretch, now, width, height)
+    this.strings.drawActiveString(this.ctx, this.engine.activeStretch, now, width, height, pxUnit)
     this.strings.drawDeleteProgress(this.ctx, this.engine.deleteProgress, now, width, height)
 
     // --- Layer 4: luminous tapered hand skeletons ---------------------------
@@ -365,7 +368,7 @@ export class Renderer {
         height,
         bloomDpr,
         (bctx) => {
-          this.strings.drawFixedBright(bctx, strings, width, height)
+          this.strings.drawFixedBright(bctx, strings, width, height, pxUnit)
           this.hands.drawBright(bctx, trackedHands, count, now, width, height, pluckTips)
         },
       )

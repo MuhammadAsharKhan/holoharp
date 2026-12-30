@@ -13,6 +13,8 @@
  * are composited on top. Nothing here mutates the source video.
  */
 
+import { CAMERA_DIM_ALPHA } from '../config/feel'
+
 // Color grade: near-natural, bright webcam feed matching the reference clip.
 // Slight contrast lift, near-full saturation, very subtle cool tint only.
 let CAMERA_BRIGHTNESS = 1.0
@@ -113,6 +115,9 @@ export function drawCameraFrame(
   if (GRADE_LITE) {
     ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight)
     ctx.restore()
+    // Uniform dim so thin strings stay readable in any room (cheap fillRect).
+    ctx.fillStyle = `rgba(0, 0, 0, ${CAMERA_DIM_ALPHA})`
+    ctx.fillRect(offsetX, offsetY, drawWidth, drawHeight)
     return
   }
 
@@ -146,6 +151,10 @@ export function drawCameraFrame(
   ctx.fillStyle = TINT
   ctx.fillRect(0, 0, canvasWidth, canvasHeight)
   ctx.restore()
+
+  // Uniform dim over the video region so thin strings stay readable.
+  ctx.fillStyle = `rgba(0, 0, 0, ${CAMERA_DIM_ALPHA})`
+  ctx.fillRect(offsetX, offsetY, drawWidth, drawHeight)
 
   // Animated film grain.
   drawGrain(ctx, canvasWidth, canvasHeight)

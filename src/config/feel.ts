@@ -100,6 +100,30 @@ export let CLEAR_UNDO_OFFER_MS = 5000
 /** ms: how long the transient "string limit" notice stays visible. */
 export let STRING_LIMIT_NOTICE_MS = 2500
 
+// ---- String visuals (CSS px unless noted) ----
+
+/** CSS px: width of the single soft glow halo around each string. */
+export let STRING_GLOW_WIDTH_CSS_PX = 6
+
+/** 0..1: opacity of the string glow halo. */
+export let STRING_GLOW_ALPHA = 0.16
+
+/** CSS px: width of the string's bright core line. */
+export let STRING_CORE_WIDTH_CSS_PX = 1.75
+
+/** 0..1: how far string accent colors are desaturated toward calm tones. */
+export let STRING_ACCENT_DESAT = 0.45
+
+/** CSS px: endpoint orb glow and core radii. */
+export let ORB_GLOW_RADIUS_CSS_PX = 5
+export let ORB_CORE_RADIUS_CSS_PX = 2
+
+/** 0..1: opacity of the note label text. */
+export let NOTE_LABEL_ALPHA = 0.55
+
+/** 0..1: uniform dim overlay drawn over the camera image. */
+export let CAMERA_DIM_ALPHA = 0.16
+
 // ---- Hit testing ----
 
 /** Short sides: fingertip distance from a string that shows the hover glint. */
@@ -505,6 +529,14 @@ for (const [key, get, set] of [
   ['STRING_MAX_COUNT', () => STRING_MAX_COUNT, (v: number) => { STRING_MAX_COUNT = v }],
   ['CLEAR_UNDO_OFFER_MS', () => CLEAR_UNDO_OFFER_MS, (v: number) => { CLEAR_UNDO_OFFER_MS = v }],
   ['STRING_LIMIT_NOTICE_MS', () => STRING_LIMIT_NOTICE_MS, (v: number) => { STRING_LIMIT_NOTICE_MS = v }],
+  ['STRING_GLOW_WIDTH_CSS_PX', () => STRING_GLOW_WIDTH_CSS_PX, (v: number) => { STRING_GLOW_WIDTH_CSS_PX = v }],
+  ['STRING_GLOW_ALPHA', () => STRING_GLOW_ALPHA, (v: number) => { STRING_GLOW_ALPHA = v }],
+  ['STRING_CORE_WIDTH_CSS_PX', () => STRING_CORE_WIDTH_CSS_PX, (v: number) => { STRING_CORE_WIDTH_CSS_PX = v }],
+  ['STRING_ACCENT_DESAT', () => STRING_ACCENT_DESAT, (v: number) => { STRING_ACCENT_DESAT = v }],
+  ['ORB_GLOW_RADIUS_CSS_PX', () => ORB_GLOW_RADIUS_CSS_PX, (v: number) => { ORB_GLOW_RADIUS_CSS_PX = v }],
+  ['ORB_CORE_RADIUS_CSS_PX', () => ORB_CORE_RADIUS_CSS_PX, (v: number) => { ORB_CORE_RADIUS_CSS_PX = v }],
+  ['NOTE_LABEL_ALPHA', () => NOTE_LABEL_ALPHA, (v: number) => { NOTE_LABEL_ALPHA = v }],
+  ['CAMERA_DIM_ALPHA', () => CAMERA_DIM_ALPHA, (v: number) => { CAMERA_DIM_ALPHA = v }],
   ['HOVER_RADIUS', () => HOVER_RADIUS, (v: number) => { HOVER_RADIUS = v }],
   ['DELETE_PROGRESS_RADIUS_PX', () => DELETE_PROGRESS_RADIUS_PX, (v: number) => { DELETE_PROGRESS_RADIUS_PX = v }],
   ['DELETE_PROGRESS_WIDTH_PX', () => DELETE_PROGRESS_WIDTH_PX, (v: number) => { DELETE_PROGRESS_WIDTH_PX = v }],

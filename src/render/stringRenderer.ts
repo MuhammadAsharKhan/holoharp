@@ -25,7 +25,17 @@
 import type { StringRecord } from '../state/stringStore'
 import { ParticlePool } from './particles'
 import { toCanvasPx } from '../coordinates'
-import { DELETE_PROGRESS_RADIUS_PX, DELETE_PROGRESS_WIDTH_PX } from '../config/feel'
+import {
+  DELETE_PROGRESS_RADIUS_PX,
+  DELETE_PROGRESS_WIDTH_PX,
+  NOTE_LABEL_ALPHA,
+  ORB_CORE_RADIUS_CSS_PX,
+  ORB_GLOW_RADIUS_CSS_PX,
+  STRING_ACCENT_DESAT,
+  STRING_CORE_WIDTH_CSS_PX,
+  STRING_GLOW_ALPHA,
+  STRING_GLOW_WIDTH_CSS_PX,
+} from '../config/feel'
 
 // ---------------------------------------------------------------------------
 // Fixed string styling — white-hot laser core with a per-note accent glow.
@@ -33,9 +43,11 @@ import { DELETE_PROGRESS_RADIUS_PX, DELETE_PROGRESS_WIDTH_PX } from '../config/f
 // and 7-note scales use all 7 (see audio/scale.ts).
 // ---------------------------------------------------------------------------
 
-const STRING_CORE = '#ffffff'
+/** Color the core blends toward at full pluck energy. */
+const PLUCK_CORE_WHITE = '#ffffff'
 
-export const NOTE_ACCENT_COLORS = [
+/** Raw saturated accents; NOTE_ACCENT_COLORS below is the calm, muted set. */
+const RAW_ACCENT_COLORS = [
   '#22d3ee', // degree 0 — cyan
   '#38bdf8', // degree 1 — sky blue
   '#a78bfa', // degree 2 — violet
@@ -45,25 +57,58 @@ export const NOTE_ACCENT_COLORS = [
   '#f472b6', // degree 6 — pink
 ] as const
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v))
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  return {
+    r: parseInt(hex.slice(1, 3), 16),
+    g: parseInt(hex.slice(3, 5), 16),
+    b: parseInt(hex.slice(5, 7), 16),
+  }
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')
+  return `#${c(r)}${c(g)}${c(b)}`
+}
+
+/** Mix two #rrggbb colors; t=0 returns a, t=1 returns b. */
+export function mixHex(a: string, b: string, t: number): string {
+  const ca = hexToRgb(a)
+  const cb = hexToRgb(b)
+  const k = clamp01(t)
+  return rgbToHex(ca.r + (cb.r - ca.r) * k, ca.g + (cb.g - ca.g) * k, ca.b + (cb.b - ca.b) * k)
+}
+
+/** Pull a color toward its own luma by `amount` (0 = unchanged, 1 = gray). */
+export function desaturateHex(hex: string, amount: number): string {
+  const { r, g, b } = hexToRgb(hex)
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  const k = clamp01(amount)
+  return rgbToHex(r + (luma - r) * k, g + (luma - g) * k, b + (luma - b) * k)
+}
+
+export const NOTE_ACCENT_COLORS = RAW_ACCENT_COLORS.map((hex) =>
+  desaturateHex(hex, STRING_ACCENT_DESAT),
+) as readonly string[]
+
 function hexToRgba(hex: string, alpha: number): string {
-  const r = parseInt(hex.slice(1, 3), 16)
-  const g = parseInt(hex.slice(3, 5), 16)
-  const b = parseInt(hex.slice(5, 7), 16)
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+  const { r, g, b } = hexToRgb(hex)
+  return `rgba(${r}, ${g}, ${b}, ${clamp01(alpha)})`
 }
 
 interface NoteStyle {
   readonly accent: string
-  readonly glowWide: string
-  readonly glowMid: string
+  readonly glow: string
   readonly orbGlow: string
 }
 
 const NOTE_STYLES: readonly NoteStyle[] = NOTE_ACCENT_COLORS.map((accent) => ({
   accent,
-  glowWide: hexToRgba(accent, 0.15),
-  glowMid: hexToRgba(accent, 0.5),
-  orbGlow: hexToRgba(accent, 0.35),
+  glow: hexToRgba(accent, STRING_GLOW_ALPHA),
+  orbGlow: hexToRgba(accent, STRING_GLOW_ALPHA * 1.75),
 }))
 
 function noteStyleIndex(degreeIndex: number): number {
@@ -80,20 +125,17 @@ function noteStyleFor(degreeIndex: number): NoteStyle {
   return NOTE_STYLES[noteStyleIndex(degreeIndex)]!
 }
 
-const FIXED_GLOW_WIDE_WIDTH = 16
-const FIXED_GLOW_MID_WIDTH = 9
-const FIXED_GLOW_CORE_WIDTH = 1.5
-
-const ORB_GLOW_RADIUS = 8
-const ORB_CORE_RADIUS = 3
+// Glow/core/orb sizes come from feel.ts in CSS px and are scaled by `unit`
+// (canvas device px per CSS px) at draw time.
 
 // Note label
-const NOTE_LABEL_FONT = '11px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
-const NOTE_LABEL_FILL = 'rgba(255, 255, 255, 0.9)'
+const NOTE_LABEL_FONT_SIZE_CSS_PX = 11
+const noteLabelFill = () => `rgba(255, 255, 255, ${NOTE_LABEL_ALPHA})`
 const NOTE_LABEL_BG = 'rgba(3, 7, 19, 0.8)'
-const NOTE_LABEL_PADDING = 5
-const NOTE_LABEL_MARGIN = 8
-const NOTE_LABEL_OFFSET_Y = -16
+const NOTE_LABEL_PADDING_CSS_PX = 5
+const NOTE_LABEL_MARGIN_CSS_PX = 8
+const NOTE_LABEL_OFFSET_Y_CSS_PX = -16
+const NOTE_LABEL_HEIGHT_CSS_PX = 14
 
 // Pluck wobble on fixed strings (350-450 ms window).
 const WOBBLE_DURATION_MS = 400
@@ -106,8 +148,8 @@ const PULSE_MAX_RADIUS = 42
 const SHOCKWAVE_DURATION_MS = 340
 const SHOCKWAVE_MAX_RADIUS = 140
 
-// Pure white flash on the string immediately after pluck.
-const FLASH_DURATION_MS = 80
+// Pluck brighten is folded into the wobble energy envelope (0..1 over
+// WOBBLE_DURATION_MS), so there is no separate flash timer.
 
 let RING_COLOR = '#f472b6' // fallback ring color when a pluck has no accent
 
@@ -219,7 +261,7 @@ export function pointOnQuadraticBezier(
   return { x, y }
 }
 
-/** Clamp a label rect so it stays on canvas with NOTE_LABEL_MARGIN px breathing room. */
+/** Clamp a label rect so it stays on canvas with `margin` px breathing room. */
 export function clampLabelPosition(
   x: number,
   y: number,
@@ -227,13 +269,14 @@ export function clampLabelPosition(
   height: number,
   canvasW: number,
   canvasH: number,
+  margin = NOTE_LABEL_MARGIN_CSS_PX,
 ): { x: number; y: number } {
   let cx = x
   let cy = y
-  const maxX = canvasW - width - NOTE_LABEL_MARGIN
-  const maxY = canvasH - height - NOTE_LABEL_MARGIN
-  cx = Math.max(NOTE_LABEL_MARGIN, Math.min(cx, maxX < 0 ? 0 : maxX))
-  cy = Math.max(NOTE_LABEL_MARGIN, Math.min(cy, maxY < 0 ? 0 : maxY))
+  const maxX = canvasW - width - margin
+  const maxY = canvasH - height - margin
+  cx = Math.max(margin, Math.min(cx, maxX < 0 ? 0 : maxX))
+  cy = Math.max(margin, Math.min(cy, maxY < 0 ? 0 : maxY))
   cx = Math.max(0, Math.min(cx, Math.max(0, canvasW - width)))
   cy = Math.max(0, Math.min(cy, Math.max(0, canvasH - height)))
   return { x: cx, y: cy }
@@ -333,25 +376,33 @@ export class StringRenderer {
     this.hoverPoint = x === null || y === null ? null : { x, y }
   }
 
-  /** Draw all fixed strings: 3-pass glow, endpoint orbs, pluck wobble, rings,
-   *  sparkle dust, note labels. Prunes expired effects. */
+  /** Draw all fixed strings: single soft glow, accent core that brightens to
+   *  white only while plucked, small endpoint orbs, pluck wobble, rings,
+   *  sparkle dust, note labels. Prunes expired effects.
+   *  `unit` = canvas device px per CSS px (DPR); sizes are authored in CSS px. */
   drawFixedStrings(
     ctx: CanvasRenderingContext2D,
     strings: ReadonlyArray<StringRecord>,
     now: number,
     canvasWidth: number,
     canvasHeight: number,
+    unit = 1,
   ): void {
     const expired: string[] = []
 
     for (const s of strings) {
       const effect = this.effects.get(s.id)
       const age = effect === undefined ? -1 : now - effect.started
-      const flashing = effect !== undefined && age < FLASH_DURATION_MS
       const wobble =
         effect === undefined || age >= WOBBLE_DURATION_MS
           ? 0
           : wobbleDisplacement(now, effect.started, WOBBLE_DURATION_MS, effect.amplitude, WOBBLE_FREQUENCY_HZ)
+      // Pluck energy 0..1: 1 at the hit, fading over the wobble window. Drives
+      // the brighten-to-white core; idle strings stay calm accent color.
+      const energy =
+        effect === undefined || age >= WOBBLE_DURATION_MS
+          ? 0
+          : Math.max(0, 1 - age / WOBBLE_DURATION_MS)
 
       if (age >= EFFECT_TTL_MS) {
         expired.push(s.id)
@@ -362,11 +413,11 @@ export class StringRenderer {
       const p1 = toCanvasPx(s.p1, canvasWidth, canvasHeight)
       const p2 = toCanvasPx(s.p2, canvasWidth, canvasHeight)
 
-      this.drawStringPath(ctx, p1, p2, wobble, flashing, style)
+      this.drawStringPath(ctx, p1, p2, wobble, energy, style, unit)
 
       // Endpoint orbs.
-      this.drawOrb(ctx, p1, style)
-      this.drawOrb(ctx, p2, style)
+      this.drawOrb(ctx, p1, style, unit)
+      this.drawOrb(ctx, p2, style, unit)
 
       // Pluck rings: shockwave (large, thin, white) + energy pulse (accent).
       const hitPoint = effect === undefined ? null : toCanvasPx(effect.hitPoint, canvasWidth, canvasHeight)
@@ -383,7 +434,7 @@ export class StringRenderer {
       this.drawStringSparkles(ctx, s.id, p1, p2, now, style.accent)
 
       // Note label clamped to the canvas.
-      this.drawNoteLabel(ctx, s.noteName, p1, p2, canvasWidth, canvasHeight)
+      this.drawNoteLabel(ctx, s.noteName, p1, p2, canvasWidth, canvasHeight, unit)
     }
 
     for (const id of expired) {
@@ -391,15 +442,17 @@ export class StringRenderer {
     }
   }
 
-  /** Draw one string as a 3-pass glow line (straight or wobble-displaced Bezier).
-   *  During FLASH_DURATION_MS the core is pure white. */
+  /** Draw one string as a single soft glow pass plus a core line. Idle the
+   *  core is the calm note accent; `energy` (0..1, set by a recent pluck)
+   *  brightens it toward white and widens it slightly, then it fades back. */
   private drawStringPath(
     ctx: CanvasRenderingContext2D,
     p0: { readonly x: number; readonly y: number },
     p1: { readonly x: number; readonly y: number },
     wobbleOffset: number,
-    flashing: boolean,
+    energy: number,
     style: NoteStyle,
+    unit: number,
   ): void {
     ctx.beginPath()
     ctx.moveTo(p0.x, p0.y)
@@ -410,43 +463,35 @@ export class StringRenderer {
       ctx.lineTo(p1.x, p1.y)
     }
 
-    // Pass 1: wide soft halo in the note's accent color.
+    // One soft glow halo in the note's accent color (widens a touch on pluck).
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = style.glowWide
-    ctx.lineWidth = FIXED_GLOW_WIDE_WIDTH
+    ctx.strokeStyle = hexToRgba(style.accent, STRING_GLOW_ALPHA * (1 + energy))
+    ctx.lineWidth = STRING_GLOW_WIDTH_CSS_PX * unit * (1 + energy * 0.5)
     ctx.stroke()
     ctx.restore()
 
-    // Pass 2: mid glow in the note's accent color.
+    // Core: calm accent at rest, blending to white as pluck energy rises.
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = style.glowMid
-    ctx.lineWidth = FIXED_GLOW_MID_WIDTH
-    ctx.stroke()
-    ctx.restore()
-
-    // Pass 3: bright core — pure white during flash, white otherwise.
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = flashing ? '#ffffff' : STRING_CORE
-    ctx.lineWidth = FIXED_GLOW_CORE_WIDTH
+    ctx.strokeStyle = energy > 0.01 ? mixHex(style.accent, PLUCK_CORE_WHITE, energy) : style.accent
+    ctx.lineWidth = STRING_CORE_WIDTH_CSS_PX * unit * (1 + energy * 0.5)
     ctx.stroke()
     ctx.restore()
   }
 
-  /** Draw one endpoint orb: accent glow + white core. */
-  private drawOrb(ctx: CanvasRenderingContext2D, p: { readonly x: number; readonly y: number }, style: NoteStyle): void {
+  /** Draw one endpoint orb: small accent glow + smaller accent core dot. */
+  private drawOrb(ctx: CanvasRenderingContext2D, p: { readonly x: number; readonly y: number }, style: NoteStyle, unit: number): void {
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
     ctx.beginPath()
-    ctx.arc(p.x, p.y, ORB_GLOW_RADIUS, 0, Math.PI * 2)
+    ctx.arc(p.x, p.y, ORB_GLOW_RADIUS_CSS_PX * unit, 0, Math.PI * 2)
     ctx.fillStyle = style.orbGlow
     ctx.fill()
     ctx.globalAlpha = 1
-    ctx.fillStyle = '#ffffff'
+    ctx.fillStyle = style.accent
     ctx.beginPath()
-    ctx.arc(p.x, p.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
+    ctx.arc(p.x, p.y, ORB_CORE_RADIUS_CSS_PX * unit, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
   }
@@ -536,23 +581,29 @@ export class StringRenderer {
     p2: { readonly x: number; readonly y: number },
     canvasWidth: number,
     canvasHeight: number,
+    unit = 1,
   ): void {
     const mx = (p1.x + p2.x) / 2
     const my = (p1.y + p2.y) / 2
 
+    const fontSize = NOTE_LABEL_FONT_SIZE_CSS_PX * unit
+    const padding = NOTE_LABEL_PADDING_CSS_PX * unit
+    const textHeight = NOTE_LABEL_HEIGHT_CSS_PX * unit
+    const margin = NOTE_LABEL_MARGIN_CSS_PX * unit
+
     const previousFont = ctx.font
-    ctx.font = NOTE_LABEL_FONT
+    ctx.font = `${fontSize}px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace`
     const metrics = ctx.measureText(noteName)
-    const textWidth = metrics.width + NOTE_LABEL_PADDING * 2
-    const textHeight = 14
+    const textWidth = metrics.width + padding * 2
 
     const { x, y } = clampLabelPosition(
       mx - textWidth / 2,
-      my + NOTE_LABEL_OFFSET_Y,
+      my + NOTE_LABEL_OFFSET_Y_CSS_PX * unit,
       textWidth,
       textHeight,
       canvasWidth,
       canvasHeight,
+      margin,
     )
 
     // Background plate drawn source-over (it is dark — 'lighter' would glow).
@@ -563,7 +614,7 @@ export class StringRenderer {
 
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.fillStyle = NOTE_LABEL_FILL
+    ctx.fillStyle = noteLabelFill()
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(noteName, x + textWidth / 2, y + textHeight / 2)
@@ -600,28 +651,32 @@ export class StringRenderer {
     this.sparkles.draw(ctx)
   }
 
-  /** Bright-parts-only pass of the fixed strings for the bloom layer. */
+  /** Bright-parts-only pass of the fixed strings for the bloom layer.
+   *  Draws the accent core + endpoint dots so the bloom matches what is
+   *  actually on screen (calm accent, not constant white). */
   drawFixedBright(
     ctx: CanvasRenderingContext2D,
     strings: ReadonlyArray<StringRecord>,
     canvasWidth: number,
     canvasHeight: number,
+    unit = 1,
   ): void {
     ctx.save()
     ctx.globalCompositeOperation = 'source-over'
     for (const s of strings) {
+      const accent = noteStyleFor(s.degreeIndex).accent
       const p1 = toCanvasPx(s.p1, canvasWidth, canvasHeight)
       const p2 = toCanvasPx(s.p2, canvasWidth, canvasHeight)
       ctx.beginPath()
       ctx.moveTo(p1.x, p1.y)
       ctx.lineTo(p2.x, p2.y)
-      ctx.strokeStyle = STRING_CORE
-      ctx.lineWidth = FIXED_GLOW_CORE_WIDTH
+      ctx.strokeStyle = accent
+      ctx.lineWidth = STRING_CORE_WIDTH_CSS_PX * unit
       ctx.stroke()
       ctx.beginPath()
-      ctx.arc(p1.x, p1.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
-      ctx.arc(p2.x, p2.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
-      ctx.fillStyle = '#ffffff'
+      ctx.arc(p1.x, p1.y, ORB_CORE_RADIUS_CSS_PX * unit, 0, Math.PI * 2)
+      ctx.arc(p2.x, p2.y, ORB_CORE_RADIUS_CSS_PX * unit, 0, Math.PI * 2)
+      ctx.fillStyle = accent
       ctx.fill()
     }
     ctx.restore()
@@ -634,6 +689,7 @@ export class StringRenderer {
     now: number,
     canvasWidth: number,
     canvasHeight: number,
+    unit = 1,
   ): void {
     if (stretch === null) return
     const p0 = toCanvasPx(stretch.p0, canvasWidth, canvasHeight)
@@ -650,8 +706,8 @@ export class StringRenderer {
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
     ctx.strokeStyle = ACTIVE_DASH
-    ctx.lineWidth = ACTIVE_DASH_WIDTH
-    ctx.setLineDash(ACTIVE_DASH_PATTERN)
+    ctx.lineWidth = ACTIVE_DASH_WIDTH * unit
+    ctx.setLineDash(ACTIVE_DASH_PATTERN.map((d) => d * unit))
     ctx.beginPath()
     ctx.moveTo(p0.x, p0.y)
     ctx.lineTo(p1.x, p1.y)
@@ -660,7 +716,7 @@ export class StringRenderer {
 
     // Amber outer glow.
     ctx.strokeStyle = ACTIVE_GLOW
-    ctx.lineWidth = ACTIVE_SAG_WIDTH + 2
+    ctx.lineWidth = (ACTIVE_SAG_WIDTH + 2) * unit
     ctx.globalAlpha = 0.35
     ctx.beginPath()
     ctx.moveTo(p0.x, p0.y)
@@ -669,7 +725,7 @@ export class StringRenderer {
 
     // White-hot core.
     ctx.strokeStyle = ACTIVE_SAG_STROKE
-    ctx.lineWidth = ACTIVE_SAG_WIDTH
+    ctx.lineWidth = ACTIVE_SAG_WIDTH * unit
     ctx.globalAlpha = 0.95
     ctx.beginPath()
     ctx.moveTo(p0.x, p0.y)
@@ -679,8 +735,8 @@ export class StringRenderer {
     // Sparkles at both fingertips.
     ctx.fillStyle = '#ffffff'
     ctx.beginPath()
-    ctx.arc(p0.x, p0.y, 3, 0, Math.PI * 2)
-    ctx.arc(p1.x, p1.y, 3, 0, Math.PI * 2)
+    ctx.arc(p0.x, p0.y, 3 * unit, 0, Math.PI * 2)
+    ctx.arc(p1.x, p1.y, 3 * unit, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
 
@@ -688,7 +744,7 @@ export class StringRenderer {
     if (stretch.preview) {
       const label = stretch.preview.tooShort ? 'too short' : stretch.preview.noteName
       if (label) {
-        this.drawNoteLabel(ctx, label, stretch.p0, stretch.p1, canvasWidth, canvasHeight)
+        this.drawNoteLabel(ctx, label, stretch.p0, stretch.p1, canvasWidth, canvasHeight, unit)
       }
     }
   }
