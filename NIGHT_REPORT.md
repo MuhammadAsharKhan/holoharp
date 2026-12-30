@@ -27,3 +27,14 @@ Verified against the code and existing tests. One small fix: `STRING_LENGTH_MIN_
 - One Euro filter, detection only on new camera frames, and PerfGuard judging frame work time are covered in `tests/trackingPipeline.test.ts`, `tests/foundation.test.ts`, `tests/render/perfGuard.test.ts`.
 
 Checks run: `npm run typecheck`, focused Phase 2 tests, `npm run test`, `npm run build` all exit 0.
+
+## Phase 3: Sound — done
+
+Verified against the code and existing tests; no audio code change was needed.
+
+- Default scale is C major pentatonic, C3 to C6, with length-to-note mapping in the scale (`src/audio/scale.ts`, `tests/phase2.test.ts`).
+- Shared Karplus-Strong core gives every note tuning within 5 cents, T60 about 3.5 s at C3 down to 1.2 s at C6, level-matched loudness, low-pass noise excitation (softer pluck is mellower), body resonance peaks and a decorrelated stereo reverb tail (`tests/audio.test.ts`).
+- Retrigger, voice steal and mute fade over 10 ms; the limiter is a gentle high-threshold, 4 dB knee compressor (`tests/audio.test.ts`, `tests/audioEngine.test.ts`).
+- AudioWorklet production load checked: `vite build` copies `karplus-core.js` and `karplus-processor.js` to `dist/audio/`. Served the built `dist` on localhost and opened it in headless Chromium with a fake camera; console logged `[HoloHarp] AudioWorklet ready: /audio/karplus-processor.js`, so the worklet path ran, not the fallback. The fallback uses the same shared core and is covered by `tests/audioEngine.test.ts`.
+
+Checks run: `npm run typecheck`, full `npm run test`, `npm run build`, and production preview load in Chromium.
