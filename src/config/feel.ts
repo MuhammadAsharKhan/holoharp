@@ -8,8 +8,8 @@
 
 // ---- Pluck gesture thresholds ----
 
-/** Landmark IDs: fingertips that can pluck by default (8 = index, 12 = middle). */
-export let PLUCK_ACTIVE_FINGERS: number[] = [8, 12]
+/** Landmark IDs: fingertips that can pluck by default (8 = index tip). */
+export let PLUCK_ACTIVE_FINGERS: number[] = [8]
 
 /** Short sides: distance beyond which a disarmed finger re-arms for a string. */
 export let PLUCK_REARM_DISTANCE = 32 / 720
@@ -52,6 +52,9 @@ export let PLUCK_DT_MAX_SECONDS = 0.05
 
 /** Pixels of wobble amplitude per short-side/s of pluck speed. */
 export let PLUCK_WOBBLE_AMPLITUDE_GAIN = 720 / 300
+
+/** Pixels: radius of the ring drawn around each fingertip that can pluck. */
+export let PLUCK_MARKER_RADIUS_PX = 9
 
 // ---- Gesture state machine ----
 
@@ -475,6 +478,7 @@ for (const [key, get, set] of [
   ['PLUCK_DT_MIN_SECONDS', () => PLUCK_DT_MIN_SECONDS, (v: number) => { PLUCK_DT_MIN_SECONDS = v }],
   ['PLUCK_DT_MAX_SECONDS', () => PLUCK_DT_MAX_SECONDS, (v: number) => { PLUCK_DT_MAX_SECONDS = v }],
   ['PLUCK_WOBBLE_AMPLITUDE_GAIN', () => PLUCK_WOBBLE_AMPLITUDE_GAIN, (v: number) => { PLUCK_WOBBLE_AMPLITUDE_GAIN = v }],
+  ['PLUCK_MARKER_RADIUS_PX', () => PLUCK_MARKER_RADIUS_PX, (v: number) => { PLUCK_MARKER_RADIUS_PX = v }],
   ['HAND_DISAPPEAR_MS', () => HAND_DISAPPEAR_MS, (v: number) => { HAND_DISAPPEAR_MS = v }],
   ['REPINCH_GRACE_MS', () => REPINCH_GRACE_MS, (v: number) => { REPINCH_GRACE_MS = v }],
   ['STRING_LENGTH_MIN_SHORT_SIDES', () => STRING_LENGTH_MIN_SHORT_SIDES, (v: number) => { STRING_LENGTH_MIN_SHORT_SIDES = v }],

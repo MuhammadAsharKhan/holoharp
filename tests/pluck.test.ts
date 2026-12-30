@@ -244,8 +244,8 @@ describe('engine pluck behavior', () => {
     expect(plucked[7]!.delaySeconds).toBeGreaterThan(0)
   })
 
-  it('default active fingers are index and middle; inactive fingers cannot pluck', () => {
-    for (const inactiveTip of [4, 16, 20]) {
+  it('default active finger is the index tip only; inactive fingers cannot pluck', () => {
+    for (const inactiveTip of [4, 12, 16, 20]) {
       const { engine, plucked } = makeEngine()
       createString(engine, 200, 300, 800, 300)
       moveFinger(engine, inactiveTip, 500, 220, 1016)
@@ -253,13 +253,11 @@ describe('engine pluck behavior', () => {
       expect(plucked).toHaveLength(0)
     }
 
-    for (const activeTip of [8, 12]) {
-      const { engine, plucked } = makeEngine()
-      createString(engine, 200, 300, 800, 300)
-      moveFinger(engine, activeTip, 500, 220, 1016)
-      moveFinger(engine, activeTip, 500, 380, 1032)
-      expect(plucked).toHaveLength(1)
-    }
+    const { engine, plucked } = makeEngine()
+    createString(engine, 200, 300, 800, 300)
+    moveFinger(engine, 8, 500, 220, 1016)
+    moveFinger(engine, 8, 500, 380, 1032)
+    expect(plucked).toHaveLength(1)
   })
 
   it('active fingers are configurable', () => {

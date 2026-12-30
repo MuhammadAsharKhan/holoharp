@@ -348,7 +348,8 @@ export class Renderer {
     this.strings.drawDeleteProgress(this.ctx, this.engine.deleteProgress, now, width, height)
 
     // --- Layer 4: luminous tapered hand skeletons ---------------------------
-    this.hands.draw(this.ctx, trackedHands, count, now, width, height)
+    const pluckTips = this.engine.activeFingerTips
+    this.hands.draw(this.ctx, trackedHands, count, now, width, height, pluckTips)
 
     // --- Layer 5: bloom overlay (bright layers only) ------------------------
     if (this.bloomEnabled) {
@@ -363,7 +364,7 @@ export class Renderer {
         bloomDpr,
         (bctx) => {
           this.strings.drawFixedBright(bctx, strings, width, height)
-          this.hands.drawBright(bctx, trackedHands, count, now, width, height)
+          this.hands.drawBright(bctx, trackedHands, count, now, width, height, pluckTips)
         },
       )
       this.bloom.composite(this.ctx, width, height, BLOOM_ALPHA)

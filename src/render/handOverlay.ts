@@ -14,6 +14,7 @@
 import { HandLandmarker } from '@mediapipe/tasks-vision'
 import type { TrackedHand } from '../tracking/handTracker'
 import { toCanvasPx } from '../coordinates'
+import { PLUCK_MARKER_RADIUS_PX } from '../config/feel'
 
 const CONNECTIONS = HandLandmarker.HAND_CONNECTIONS
 
@@ -24,6 +25,10 @@ let PINCH_COLOR = '#ff3b30' // red
 
 // Joint color: bright lime-green (#22c55e) to match the reference.
 const JOINT_COLOR = '#22c55e'
+
+// Ring around each fingertip that can pluck, so the player knows which
+// finger plays. Cyan matches the accent color used across the UI.
+const PLUCK_MARKER_COLOR = '#67e8f9'
 
 // Bone width (canvas px) by landmark role: wrist > mcp > pip > dip > tip.
 const BONE_WIDTH_WRIST = 2.5
@@ -205,6 +210,28 @@ export class HandOverlay {
     ctx.restore()
   }
 
+  /** Ring drawn around every fingertip that can pluck (not while pinching). */
+  private drawPluckMarkers(
+    ctx: CanvasRenderingContext2D,
+    points: ReadonlyArray<PointLike | undefined>,
+    pluckTips: ReadonlyArray<number>,
+    isPinching: boolean,
+  ): void {
+    if (isPinching) return
+    for (const tipId of pluckTips) {
+      const point = points[tipId]
+      if (point === undefined) continue
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(point.x, point.y, PLUCK_MARKER_RADIUS_PX, 0, Math.PI * 2)
+      ctx.strokeStyle = PLUCK_MARKER_COLOR
+      ctx.lineWidth = 2
+      ctx.globalAlpha = 0.9
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
   /**
    * Draw the full overlay for all tracked hands.
    * Call once per frame, after the strings and before the bloom layer.
@@ -216,6 +243,7 @@ export class HandOverlay {
     now: number,
     width: number,
     height: number,
+    pluckTips: ReadonlyArray<number> = [],
   ): void {
     // Prune trails for hands that are no longer tracked — hand IDs increase
     // monotonically, so stale entries could never be reused and would grow
@@ -262,6 +290,9 @@ export class HandOverlay {
         if (point === undefined) continue
         this.drawJoint(ctx, point, landmarkIndex)
       }
+
+      // --- Pluck-finger markers ---
+      this.drawPluckMarkers(ctx, points, pluckTips, hand.pinch.isPinching)
 
       // --- Pinch feedback: white/pink energy arc between thumb(4) & index(8) tips + pulse ring ---
       if (hand.pinch.isPinching) {
@@ -324,6 +355,7 @@ export class HandOverlay {
     now: number,
     width: number,
     height: number,
+    pluckTips: ReadonlyArray<number> = [],
   ): void {
     ctx.save()
     ctx.globalCompositeOperation = 'source-over'
@@ -341,6 +373,18 @@ export class HandOverlay {
         ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
         ctx.fillStyle = JOINT_COLOR
         ctx.fill()
+      }
+
+      // Marker dots feed the bloom pass so the plucking fingertip glows.
+      if (!hand.pinch.isPinching) {
+        for (const tipId of pluckTips) {
+          const point = points[tipId]
+          if (point === undefined) continue
+          ctx.beginPath()
+          ctx.arc(point.x, point.y, 3, 0, Math.PI * 2)
+          ctx.fillStyle = PLUCK_MARKER_COLOR
+          ctx.fill()
+        }
       }
 
       if (hand.pinch.isPinching) {
