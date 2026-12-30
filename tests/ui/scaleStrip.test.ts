@@ -1,39 +1,51 @@
 import { describe, it, expect } from 'vitest'
-import { NOTES, midiToNoteName } from '../../src/audio/scale'
+import {
+  DEFAULT_SCALE_ID,
+  NOTES,
+  SCALES,
+  getNotesForScale,
+  midiToNoteName,
+} from '../../src/audio/scale'
 
-describe('24-note scale strip', () => {
-  it('has exactly 24 notes', () => {
-    expect(NOTES).toHaveLength(24)
+describe('default scale strip notes (C major pentatonic, C3..C6)', () => {
+  it('uses the major pentatonic default and has 16 notes', () => {
+    expect(DEFAULT_SCALE_ID).toBe('major-pentatonic')
+    expect(NOTES).toHaveLength(16)
+    expect(NOTES).toEqual(getNotesForScale('major-pentatonic'))
   })
 
-  it('starts at C2 (midi 36)', () => {
-    expect(NOTES[0]!.name).toBe('C2')
-    expect(NOTES[0]!.midi).toBe(36)
+  it('starts at C3 (midi 48)', () => {
+    expect(NOTES[0]!.name).toBe('C3')
+    expect(NOTES[0]!.midi).toBe(48)
   })
 
-  it('ends at G6 (midi 91)', () => {
-    expect(NOTES[23]!.name).toBe('G6')
-    expect(NOTES[23]!.midi).toBe(91)
+  it('ends at C6 (midi 84)', () => {
+    expect(NOTES[15]!.name).toBe('C6')
+    expect(NOTES[15]!.midi).toBe(84)
   })
 
-  it('only contains C/D/Eb/G/Ab scale degrees', () => {
-    const validDegrees = new Set(['C', 'D', 'Eb', 'G', 'Ab'])
-    for (const note of NOTES) {
-      const degree = note.name.replace(/\d+/, '')
-      expect(validDegrees.has(degree)).toBe(true)
-    }
+  it('offers all five selectable scales with the expected note counts', () => {
+    expect(SCALES.map((scale) => scale.id)).toEqual([
+      'major-pentatonic',
+      'minor-pentatonic',
+      'hirajoshi',
+      'major',
+      'dorian',
+    ])
+    expect(getNotesForScale('minor-pentatonic')).toHaveLength(16)
+    expect(getNotesForScale('hirajoshi')).toHaveLength(16)
+    expect(getNotesForScale('major')).toHaveLength(22)
+    expect(getNotesForScale('dorian')).toHaveLength(22)
   })
 
-  it('frequencies are positive and finite', () => {
-    for (const note of NOTES) {
-      expect(note.freq).toBeGreaterThan(0)
-      expect(Number.isFinite(note.freq)).toBe(true)
-    }
-  })
-
-  it('frequencies increase monotonically', () => {
-    for (let i = 1; i < NOTES.length; i += 1) {
-      expect(NOTES[i]!.freq).toBeGreaterThan(NOTES[i - 1]!.freq)
+  it('frequencies are positive, finite, and increase monotonically', () => {
+    for (const scale of SCALES) {
+      const notes = getNotesForScale(scale.id)
+      for (let i = 0; i < notes.length; i += 1) {
+        expect(notes[i]!.freq).toBeGreaterThan(0)
+        expect(Number.isFinite(notes[i]!.freq)).toBe(true)
+        if (i > 0) expect(notes[i]!.freq).toBeGreaterThan(notes[i - 1]!.freq)
+      }
     }
   })
 

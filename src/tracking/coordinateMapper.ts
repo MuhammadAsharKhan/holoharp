@@ -65,3 +65,19 @@ export function mapVideoToCanvas(
   point.y = mapping.offsetY + landmark.y * mapping.drawHeight;
   return point;
 }
+
+/** Map unmirrored normalized camera landmarks to mirrored normalized display
+ *  coordinates (fractions of canvas width/height). Resolution and DPR
+ *  independent: the same mapping geometry works after any canvas resize. */
+export function mapVideoToNormalized(
+  landmark: NormalizedLandmarkLike,
+  mapping: CoverFitMapping,
+  target?: { x: number; y: number },
+): Point2D {
+  const point = target ?? { x: 0, y: 0 };
+  const px = mapping.offsetX + (1 - landmark.x) * mapping.drawWidth;
+  const py = mapping.offsetY + landmark.y * mapping.drawHeight;
+  point.x = mapping.canvasWidth > 0 ? px / mapping.canvasWidth : 0;
+  point.y = mapping.canvasHeight > 0 ? py / mapping.canvasHeight : 0;
+  return point;
+}

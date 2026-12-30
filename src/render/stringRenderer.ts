@@ -3,8 +3,8 @@
  *
  * Fixed / frozen strings:
  *   - Thin WHITE-HOT laser core (1.5px pure white)
- *   - Inner + outer glow tinted with the note's accent color (5 scale degrees:
- *     C cyan, D sky, Eb violet, G amber, Ab rose)
+ *   - Inner + outer glow tinted with the note's scale-degree accent color
+ *     (up to 7 degrees, indexed by the selected scale)
  *   - Endpoint orbs: white core + accent glow ring
  *   - Continuous subtle shimmer: tiny white/accent sparkle particles drifting
  *     along the string length (pooled, zero per-frame allocation)
@@ -24,21 +24,25 @@
 
 import type { StringRecord } from '../state/stringStore'
 import { ParticlePool } from './particles'
+import { toCanvasPx } from '../coordinates'
+import { DELETE_PROGRESS_RADIUS_PX, DELETE_PROGRESS_WIDTH_PX } from '../config/feel'
 
 // ---------------------------------------------------------------------------
 // Fixed string styling — white-hot laser core with a per-note accent glow.
-// Each of the 5 scale degrees (C, D, Eb, G, Ab) maps to a distinct accent;
-// noteIndex % 5 is the scale-degree index (see audio/scale.ts).
+// Each scale degree maps to a distinct accent, so 5-note scales use 5 colours
+// and 7-note scales use all 7 (see audio/scale.ts).
 // ---------------------------------------------------------------------------
 
 const STRING_CORE = '#ffffff'
 
 export const NOTE_ACCENT_COLORS = [
-  '#22d3ee', // C   — cyan
-  '#38bdf8', // D   — sky blue
-  '#a78bfa', // Eb  — violet
-  '#fbbf24', // G   — amber/gold
-  '#fb7185', // Ab  — rose/coral
+  '#22d3ee', // degree 0 — cyan
+  '#38bdf8', // degree 1 — sky blue
+  '#a78bfa', // degree 2 — violet
+  '#fbbf24', // degree 3 — amber/gold
+  '#fb7185', // degree 4 — rose/coral
+  '#34d399', // degree 5 — emerald
+  '#f472b6', // degree 6 — pink
 ] as const
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -62,17 +66,18 @@ const NOTE_STYLES: readonly NoteStyle[] = NOTE_ACCENT_COLORS.map((accent) => ({
   orbGlow: hexToRgba(accent, 0.35),
 }))
 
-function noteStyleIndex(noteIndex: number): number {
-  return ((noteIndex % NOTE_STYLES.length) + NOTE_STYLES.length) % NOTE_STYLES.length
+function noteStyleIndex(degreeIndex: number): number {
+  if (!Number.isFinite(degreeIndex)) return 0
+  return Math.max(0, Math.min(NOTE_STYLES.length - 1, Math.trunc(degreeIndex)))
 }
 
-/** Accent color for a scale note index (0-23). */
-export function noteAccentColor(noteIndex: number): string {
-  return NOTE_STYLES[noteStyleIndex(noteIndex)]!.accent
+/** Accent color for a scale degree index (0..6). */
+export function noteAccentColor(degreeIndex: number): string {
+  return NOTE_STYLES[noteStyleIndex(degreeIndex)]!.accent
 }
 
-function noteStyleFor(noteIndex: number): NoteStyle {
-  return NOTE_STYLES[noteStyleIndex(noteIndex)]!
+function noteStyleFor(degreeIndex: number): NoteStyle {
+  return NOTE_STYLES[noteStyleIndex(degreeIndex)]!
 }
 
 const FIXED_GLOW_WIDE_WIDTH = 16
@@ -151,10 +156,26 @@ export interface PluckEffect {
   readonly accent: string
 }
 
+export interface ActiveStretchPreview {
+  readonly tooShort: boolean
+  readonly noteName: string | null
+}
+
 export interface ActiveStretch {
   readonly p0: { readonly x: number; readonly y: number }
   readonly p1: { readonly x: number; readonly y: number }
+  readonly preview?: ActiveStretchPreview
 }
+
+export interface DeleteProgressView {
+  readonly progress: number
+  readonly startedAt?: number
+  readonly durationMs?: number
+  readonly point: { readonly x: number; readonly y: number }
+}
+
+const DELETE_PROGRESS_COLOR = '#fb7185'
+const DELETE_PROGRESS_BG = 'rgba(255, 255, 255, 0.22)'
 
 /** Decaying sinusoidal displacement for a plucked string. */
 export function wobbleDisplacement(
@@ -336,29 +357,33 @@ export class StringRenderer {
         expired.push(s.id)
       }
 
-      const style = noteStyleFor(s.noteIndex)
+      const style = noteStyleFor(s.degreeIndex)
+      // Stored points are normalized; convert only at draw time.
+      const p1 = toCanvasPx(s.p1, canvasWidth, canvasHeight)
+      const p2 = toCanvasPx(s.p2, canvasWidth, canvasHeight)
 
-      this.drawStringPath(ctx, s.p1, s.p2, wobble, flashing, style)
+      this.drawStringPath(ctx, p1, p2, wobble, flashing, style)
 
       // Endpoint orbs.
-      this.drawOrb(ctx, s.p1, style)
-      this.drawOrb(ctx, s.p2, style)
+      this.drawOrb(ctx, p1, style)
+      this.drawOrb(ctx, p2, style)
 
       // Pluck rings: shockwave (large, thin, white) + energy pulse (accent).
-      if (effect !== undefined && age < SHOCKWAVE_DURATION_MS) {
+      const hitPoint = effect === undefined ? null : toCanvasPx(effect.hitPoint, canvasWidth, canvasHeight)
+      if (hitPoint !== null && age < SHOCKWAVE_DURATION_MS) {
         const t = age / SHOCKWAVE_DURATION_MS
-        this.drawRing(ctx, effect.hitPoint, t * SHOCKWAVE_MAX_RADIUS, 1 - t, 1.5, '#ffffff')
+        this.drawRing(ctx, hitPoint, t * SHOCKWAVE_MAX_RADIUS, 1 - t, 1.5, '#ffffff')
       }
-      if (effect !== undefined && age < PULSE_DURATION_MS) {
+      if (hitPoint !== null && age < PULSE_DURATION_MS) {
         const t = age / PULSE_DURATION_MS
-        this.drawRing(ctx, effect.hitPoint, t * PULSE_MAX_RADIUS, 1 - t, 2.5, effect.accent)
+        this.drawRing(ctx, hitPoint, t * PULSE_MAX_RADIUS, 1 - t, 2.5, effect!.accent)
       }
 
       // Continuous sparkle dust along the string (tinted with the note accent).
-      this.drawStringSparkles(ctx, s, now, style.accent)
+      this.drawStringSparkles(ctx, s.id, p1, p2, now, style.accent)
 
       // Note label clamped to the canvas.
-      this.drawNoteLabel(ctx, s.noteName, s.p1, s.p2, canvasWidth, canvasHeight)
+      this.drawNoteLabel(ctx, s.noteName, p1, p2, canvasWidth, canvasHeight)
     }
 
     for (const id of expired) {
@@ -450,11 +475,12 @@ export class StringRenderer {
   /** Draw continuous sparkle dust along one string (twinkling, drifting). */
   private drawStringSparkles(
     ctx: CanvasRenderingContext2D,
-    s: StringRecord,
+    id: string,
+    p1: { readonly x: number; readonly y: number },
+    p2: { readonly x: number; readonly y: number },
     now: number,
     accent: string,
   ): void {
-    const { p1, p2, id } = s
     let phase = this.sparklePhase.get(id)
     if (phase === undefined) {
       phase = Math.random() * Math.PI * 2
@@ -547,8 +573,9 @@ export class StringRenderer {
   }
 
   /** Draw hover crosshair glint on the nearest string when a fingertip is within reach. */
-  drawHoverGlint(ctx: CanvasRenderingContext2D): void {
+  drawHoverGlint(ctx: CanvasRenderingContext2D, canvasWidth: number, canvasHeight: number): void {
     if (this.hoverPoint === null) return
+    const p = toCanvasPx(this.hoverPoint, canvasWidth, canvasHeight)
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
     ctx.strokeStyle = '#ffffff'
@@ -556,10 +583,10 @@ export class StringRenderer {
     ctx.globalAlpha = 0.6
     const s = 6
     ctx.beginPath()
-    ctx.moveTo(this.hoverPoint.x - s, this.hoverPoint.y)
-    ctx.lineTo(this.hoverPoint.x + s, this.hoverPoint.y)
-    ctx.moveTo(this.hoverPoint.x, this.hoverPoint.y - s)
-    ctx.lineTo(this.hoverPoint.x, this.hoverPoint.y + s)
+    ctx.moveTo(p.x - s, p.y)
+    ctx.lineTo(p.x + s, p.y)
+    ctx.moveTo(p.x, p.y - s)
+    ctx.lineTo(p.x, p.y + s)
     ctx.stroke()
     ctx.restore()
   }
@@ -577,19 +604,23 @@ export class StringRenderer {
   drawFixedBright(
     ctx: CanvasRenderingContext2D,
     strings: ReadonlyArray<StringRecord>,
+    canvasWidth: number,
+    canvasHeight: number,
   ): void {
     ctx.save()
     ctx.globalCompositeOperation = 'source-over'
     for (const s of strings) {
+      const p1 = toCanvasPx(s.p1, canvasWidth, canvasHeight)
+      const p2 = toCanvasPx(s.p2, canvasWidth, canvasHeight)
       ctx.beginPath()
-      ctx.moveTo(s.p1.x, s.p1.y)
-      ctx.lineTo(s.p2.x, s.p2.y)
+      ctx.moveTo(p1.x, p1.y)
+      ctx.lineTo(p2.x, p2.y)
       ctx.strokeStyle = STRING_CORE
       ctx.lineWidth = FIXED_GLOW_CORE_WIDTH
       ctx.stroke()
       ctx.beginPath()
-      ctx.arc(s.p1.x, s.p1.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
-      ctx.arc(s.p2.x, s.p2.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
+      ctx.arc(p1.x, p1.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
+      ctx.arc(p2.x, p2.y, ORB_CORE_RADIUS, 0, Math.PI * 2)
       ctx.fillStyle = '#ffffff'
       ctx.fill()
     }
@@ -601,9 +632,12 @@ export class StringRenderer {
     ctx: CanvasRenderingContext2D,
     stretch: ActiveStretch | null,
     now: number,
+    canvasWidth: number,
+    canvasHeight: number,
   ): void {
     if (stretch === null) return
-    const { p0, p1 } = stretch
+    const p0 = toCanvasPx(stretch.p0, canvasWidth, canvasHeight)
+    const p1 = toCanvasPx(stretch.p1, canvasWidth, canvasHeight)
     const dx = p1.x - p0.x
     const dy = p1.y - p0.y
     const len = Math.hypot(dx, dy)
@@ -648,6 +682,55 @@ export class StringRenderer {
     ctx.arc(p0.x, p0.y, 3, 0, Math.PI * 2)
     ctx.arc(p1.x, p1.y, 3, 0, Math.PI * 2)
     ctx.fill()
+    ctx.restore()
+
+    // Preview label: the note this string will get (or a too-short warning).
+    if (stretch.preview) {
+      const label = stretch.preview.tooShort ? 'too short' : stretch.preview.noteName
+      if (label) {
+        this.drawNoteLabel(ctx, label, stretch.p0, stretch.p1, canvasWidth, canvasHeight)
+      }
+    }
+  }
+
+  /** Draw a circular pinch-hold progress ring on the string being deleted. */
+  drawDeleteProgress(
+    ctx: CanvasRenderingContext2D,
+    progress: DeleteProgressView | null,
+    now: number,
+    canvasWidth: number,
+    canvasHeight: number,
+  ): void {
+    if (progress === null) return
+    const p = toCanvasPx(progress.point, canvasWidth, canvasHeight)
+    const duration = progress.durationMs ?? 0
+    const startedAt = progress.startedAt ?? 0
+    const fraction = duration > 0
+      ? Math.max(0, Math.min(1, (now - startedAt) / duration))
+      : Math.max(0, Math.min(1, progress.progress))
+
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = DELETE_PROGRESS_BG
+    ctx.lineWidth = DELETE_PROGRESS_WIDTH_PX
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, DELETE_PROGRESS_RADIUS_PX, 0, Math.PI * 2)
+    ctx.stroke()
+
+    if (fraction > 0) {
+      ctx.strokeStyle = DELETE_PROGRESS_COLOR
+      ctx.lineWidth = DELETE_PROGRESS_WIDTH_PX
+      ctx.beginPath()
+      ctx.arc(
+        p.x,
+        p.y,
+        DELETE_PROGRESS_RADIUS_PX,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * fraction,
+      )
+      ctx.stroke()
+    }
     ctx.restore()
   }
 }

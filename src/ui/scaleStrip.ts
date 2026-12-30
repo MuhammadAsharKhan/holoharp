@@ -1,14 +1,14 @@
 /**
- * HoloHarp Phase 5 — 24-note scale strip (bottom-left).
+ * HoloHarp Phase 5 — scale strip (bottom-left).
  *
- * Renders 24 cells (C2..G6), highlights scale degrees C/D/Eb/G/Ab,
- * glows the active note for 250ms after a pluck, shows freq on hover,
- * and plays a note when a cell is clicked.
+ * Renders one cell per note of the selected scale (C3..C6), marks the scale
+ * root in each octave, glows the active note for 250 ms after a pluck,
+ * shows frequency on hover, and plays a note when a cell is clicked.
  */
 
-import { NOTES } from '../audio/scale'
+import type { NoteInfo } from '../audio/scale'
 
-export type NoteInfo = { readonly midi: number; readonly freq: number; readonly name: string }
+export type { NoteInfo }
 
 export interface ScaleStripOptions {
   readonly notes: ReadonlyArray<NoteInfo>
@@ -18,9 +18,9 @@ export interface ScaleStripOptions {
 
 export class ScaleStrip {
   private readonly container: HTMLElement
-  private readonly notes: ReadonlyArray<NoteInfo>
+  private notes: ReadonlyArray<NoteInfo>
   private readonly onNoteClick: (noteIndex: number) => void
-  private readonly cells: HTMLElement[] = []
+  private cells: HTMLElement[] = []
 
   private activeIndex: number | null = null
   private activeTimeout: ReturnType<typeof setTimeout> | null = null
@@ -32,29 +32,42 @@ export class ScaleStrip {
     this.render()
   }
 
-  /** Highlight the given note index for 250ms. */
+  /** Rebuild the strip for a different scale's notes. */
+  setNotes(notes: ReadonlyArray<NoteInfo>): void {
+    this.clearActive()
+    this.notes = notes
+    this.render()
+  }
+
+  /** Highlight the given note index for 250 ms. */
   setActive(noteIndex: number): void {
+    this.clearActive()
+    if (noteIndex < 0 || noteIndex >= this.cells.length) return
+    this.activeIndex = noteIndex
+    this.cells[noteIndex]!.classList.add('active')
+    this.activeTimeout = setTimeout(() => {
+      if (this.activeIndex === noteIndex) {
+        this.cells[noteIndex]?.classList.remove('active')
+        this.activeIndex = null
+      }
+      this.activeTimeout = null
+    }, 250)
+  }
+
+  private clearActive(): void {
     if (this.activeTimeout) {
       clearTimeout(this.activeTimeout)
       this.activeTimeout = null
     }
     if (this.activeIndex !== null) {
-      this.cells[this.activeIndex]!.classList.remove('active')
-    }
-    this.activeIndex = noteIndex
-    this.cells[noteIndex]!.classList.add('active')
-    this.activeTimeout = setTimeout(() => {
-      this.cells[noteIndex]!.classList.remove('active')
+      this.cells[this.activeIndex]?.classList.remove('active')
       this.activeIndex = null
-      this.activeTimeout = null
-    }, 250)
+    }
   }
 
   private render(): void {
     this.container.replaceChildren()
-    // Every generated note IS a scale tone, so pitch-class membership can't
-    // discriminate. Highlight the octave anchors (C of each octave) instead —
-    // they give the strip visual structure.
+    this.cells = []
 
     for (let i = 0; i < this.notes.length; i += 1) {
       const note = this.notes[i]!
@@ -65,7 +78,7 @@ export class ScaleStrip {
       cell.setAttribute('aria-label', `${note.name} · ${note.freq.toFixed(2)} Hz`)
       cell.setAttribute('data-note-index', String(i))
 
-      if (note.midi % 12 === 0) {
+      if (note.degreeIndex === 0) {
         cell.classList.add('scale-degree')
       }
 
@@ -81,9 +94,7 @@ export class ScaleStrip {
       this.container.appendChild(cell)
       this.cells.push(cell)
 
-      // Click handler for this cell. Native <button> behavior already maps
-      // Enter/Space to a click event — a custom keydown handler would fire
-      // onNoteClick twice per keypress (once here, once via the click).
+      // Native <button> maps Enter/Space to click; avoid a second key handler.
       cell.addEventListener('click', () => this.onNoteClick(i))
     }
   }

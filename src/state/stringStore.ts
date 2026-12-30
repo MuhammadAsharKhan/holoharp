@@ -1,4 +1,8 @@
-/** String model — one fixed string in mirrored canvas pixel coordinates. */
+import { STRING_MAX_COUNT } from '../config/feel'
+import { nearestNoteIndex, type NoteInfo } from '../audio/scale'
+
+/** String model — one fixed string in normalized mirrored canvas coordinates
+ *  (x and y are fractions of canvas width and height, independent of pixels). */
 export interface StringRecord {
   readonly id: string
   readonly p1: { readonly x: number; readonly y: number } // start (pinky-end)
@@ -6,15 +10,21 @@ export interface StringRecord {
   readonly noteIndex: number
   readonly frequency: number
   readonly noteName: string
+  readonly degreeIndex: number
+  readonly degreeCount: number
   readonly createdAt: number
   readonly pluckCooldownUntil: number
+  /** Fixed harp slot (0..7) for ready-made strings; absent for player-created strings. */
+  readonly harpSlot?: number
 }
 
 /** Fixed-string store — max 12 strings, FIFO eviction. */
 export class StringStore {
   private strings = new Map<string, StringRecord>()
   private nextId = 0
-  private readonly maxCount = 12
+  private get maxCount(): number {
+    return STRING_MAX_COUNT
+  }
   private onRemove: ((id: string) => void) | undefined
   private onClearAll: (() => void) | undefined
 
@@ -26,7 +36,16 @@ export class StringStore {
   }
 
   /** Create a new string with given endpoints and note. */
-  addString(p1: { x: number; y: number }, p2: { x: number; y: number }, noteIndex: number, frequency: number, noteName: string): StringRecord {
+  addString(
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+    noteIndex: number,
+    frequency: number,
+    noteName: string,
+    degreeIndex = 0,
+    degreeCount = 1,
+    harpSlot?: number,
+  ): StringRecord {
     // Evict oldest if at capacity
     if (this.strings.size >= this.maxCount) {
       const firstKey = this.strings.keys().next().value
@@ -45,11 +64,49 @@ export class StringStore {
       noteIndex,
       frequency,
       noteName,
+      degreeIndex,
+      degreeCount,
       createdAt,
       pluckCooldownUntil: 0,
+      ...(harpSlot !== undefined ? { harpSlot } : {}),
     }
     this.strings.set(id, record)
     return record
+  }
+
+  /** Move an existing string to new endpoints (used when the harp reflows). */
+  setGeometry(id: string, p1: { x: number; y: number }, p2: { x: number; y: number }): boolean {
+    const record = this.strings.get(id)
+    if (!record) return false
+    this.strings.set(id, { ...record, p1, p2 })
+    return true
+  }
+
+  /** Retune every existing string to the nearest note in the new scale. */
+  retuneStrings(notes: ReadonlyArray<NoteInfo>): number {
+    if (notes.length === 0) return 0
+    let changed = 0
+    for (const [id, record] of this.strings) {
+      const noteIndex = nearestNoteIndex(record.frequency, notes)
+      const note = notes[noteIndex]!
+      const unchanged =
+        record.noteIndex === noteIndex &&
+        record.frequency === note.freq &&
+        record.noteName === note.name &&
+        record.degreeIndex === note.degreeIndex &&
+        record.degreeCount === note.degreeCount
+      if (unchanged) continue
+      this.strings.set(id, {
+        ...record,
+        noteIndex,
+        frequency: note.freq,
+        noteName: note.name,
+        degreeIndex: note.degreeIndex,
+        degreeCount: note.degreeCount,
+      })
+      changed += 1
+    }
+    return changed
   }
 
   removeString(id: string): boolean {

@@ -7,15 +7,15 @@ import {
 
 describe('formatPluckEvent', () => {
   it('formats a pluck event with rounded speed and note name', () => {
-    expect(formatPluckEvent(2951.7, 'B5')).toBe('flick 2952 px/s  →  play B5')
+    expect(formatPluckEvent(2951.7, 'B5')).toBe('flick 2952 short-sides/s  →  play B5')
   })
 
   it('handles zero speed', () => {
-    expect(formatPluckEvent(0, 'C2')).toBe('flick 0 px/s  →  play C2')
+    expect(formatPluckEvent(0, 'C2')).toBe('flick 0 short-sides/s  →  play C2')
   })
 
   it('handles fractional speeds rounding down', () => {
-    expect(formatPluckEvent(1892.3, 'Eb5')).toBe('flick 1892 px/s  →  play Eb5')
+    expect(formatPluckEvent(1892.3, 'Eb5')).toBe('flick 1892 short-sides/s  →  play Eb5')
   })
 })
 

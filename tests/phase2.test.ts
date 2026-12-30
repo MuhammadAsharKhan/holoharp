@@ -6,60 +6,67 @@ import { StringCreationEngine } from '../src/gestures/stringCreation';
 type Hand = { id: number; pinch: boolean; indexTip: { x: number; y: number } };
 type Fingertip = { id: number; tip: number; x: number; y: number; now: number };
 
+// Engine coordinates are normalized (0..1 of canvas); tests keep writing
+// pixel-like coordinates relative to 1280x720 through these helpers.
+const TEST_W = 1280;
+const TEST_H = 720;
+const nx = (x: number): number => x / TEST_W;
+const ny = (y: number): number => y / TEST_H;
+
 const hand = (id: number, pinch: boolean, x: number, y: number): Hand => ({
   id,
   pinch,
-  indexTip: { x, y },
+  indexTip: { x: nx(x), y: ny(y) },
 });
 
 const fingertips = (id: number, x: number, y: number, now: number): Fingertip[] => [
-  { id, tip: 8, x, y, now },
-  { id, tip: 12, x, y, now },
-  { id, tip: 16, x, y, now },
+  { id, tip: 8, x: nx(x), y: ny(y), now },
+  { id, tip: 12, x: nx(x), y: ny(y), now },
+  { id, tip: 16, x: nx(x), y: ny(y), now },
 ];
 
-const makeEngine = (canvasWidth = 1280, canvasHeight = 720): {
+const makeEngine = (canvasWidth = TEST_W, canvasHeight = TEST_H): {
   engine: StringCreationEngine;
   created: Array<{ noteIndex: number; frequency: number; noteName: string }>;
-  plucked: Array<{ noteName: string; speedPxPerSec: number }>;
+  plucked: Array<{ noteName: string; speedShortSidePerSec: number }>;
 } => {
   const created: Array<{ noteIndex: number; frequency: number; noteName: string }> = [];
-  const plucked: Array<{ noteName: string; speedPxPerSec: number }> = [];
+  const plucked: Array<{ noteName: string; speedShortSidePerSec: number }> = [];
   const engine = new StringCreationEngine({
     canvasWidth,
     canvasHeight,
     onStringCreated: (record) => created.push({ noteIndex: record.noteIndex, frequency: record.frequency, noteName: record.noteName }),
     onStringDeleted: () => { },
     onCleared: () => { },
-    onPluck: (event) => plucked.push({ noteName: event.noteName, speedPxPerSec: event.speedPxPerSec }),
+    onPluck: (event) => plucked.push({ noteName: event.noteName, speedShortSidePerSec: event.speedShortSidePerSec }),
   });
   return { engine, created, plucked };
 };
 
-describe('scale (24-note table)', () => {
-  it('generates exactly 24 notes with strictly rising frequencies', () => {
-    expect(NOTES).toHaveLength(24);
+describe('default scale (C major pentatonic, C3..C6)', () => {
+  it('generates exactly 16 notes with strictly rising frequencies', () => {
+    expect(NOTES).toHaveLength(16);
     for (let i = 1; i < NOTES.length; i += 1) {
       expect(NOTES[i]!.freq).toBeGreaterThan(NOTES[i - 1]!.freq);
     }
   });
 
-  it('starts at C2 and names follow the flat C/D/Eb/G/Ab pattern', () => {
-    expect(NOTES[0]!.name).toBe('C2');
-    expect(NOTES[1]!.name).toBe('D2');
-    expect(NOTES[2]!.name).toBe('Eb2');
-    expect(NOTES[3]!.name).toBe('G2');
-    expect(NOTES[4]!.name).toBe('Ab2');
-    expect(NOTES[5]!.name).toBe('C3');
+  it('starts at C3 and names follow the major pentatonic C/D/E/G/A pattern', () => {
+    expect(NOTES[0]!.name).toBe('C3');
+    expect(NOTES[1]!.name).toBe('D3');
+    expect(NOTES[2]!.name).toBe('E3');
+    expect(NOTES[3]!.name).toBe('G3');
+    expect(NOTES[4]!.name).toBe('A3');
+    expect(NOTES[5]!.name).toBe('C4');
   });
 
-  it('all 24 notes use flat names and end at G6', () => {
-    const flatNames = new Set(['C', 'D', 'Eb', 'G', 'Ab'])
+  it('uses pentatonic degree names and ends at C6', () => {
+    const names = new Set(['C', 'D', 'E', 'G', 'A'])
     for (const note of NOTES) {
       const base = note.name.replace(/\d+$/, '')
-      expect(flatNames.has(base)).toBe(true)
+      expect(names.has(base)).toBe(true)
     }
-    expect(NOTES[23]!.name).toBe('G6')
+    expect(NOTES[15]!.name).toBe('C6')
   })
 
   it('maps longer strings to lower notes and shorter strings to higher notes', () => {
@@ -75,9 +82,9 @@ describe('scale (24-note table)', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1400);
     engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1400);
 
-    // Cycle 2: short string (100,100)-(150,100) -> length 50 px
-    engine.update([hand(0, true, 100, 100), hand(1, true, 150, 100)], [], 1400);
-    engine.update([hand(0, false, 100, 100), hand(1, true, 150, 100)], [], 1400);
+    // Cycle 2: short string (100,100)-(250,100) -> length 150 px (valid, above minimum)
+    engine.update([hand(0, true, 100, 100), hand(1, true, 250, 100)], [], 1400);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 250, 100)], [], 1400);
     const shortNote = created[created.length - 1]!;
 
     expect(shortNote.noteIndex).toBeGreaterThan(longNote.noteIndex);
@@ -151,10 +158,10 @@ describe('string creation engine', () => {
 
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
     expect(engine.stringCount).toBe(1);
-    expect(created[0]!.noteIndex).toBe(21); // 200 px on 1280x720 -> D6
+    expect(created[0]!.noteIndex).toBe(12); // 200 px on 1280x720 -> E5
   });
 
-  it('emits one pluck per fixed string per 220 ms cooldown', () => {
+  it('fires one pluck for a real string crossing', () => {
     const { engine, plucked } = makeEngine();
 
     // Create a horizontal string from (100,100) to (300,100)
@@ -163,26 +170,14 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
     expect(plucked).toHaveLength(0);
 
-    // Seed the previous fingertip position (suppressed frame 1 -> no pluck)
-    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], fingertips(0, 100, 100, 1000), 1016);
+    // Seed far above the string: the pair state starts armed.
+    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1016), 1016);
     expect(plucked).toHaveLength(0);
 
-    // First fast crossing right after freeze is suppressed (pluck suppression frame 2 -> no pluck)
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 200, 100, 1016), 1030);
-    expect(plucked).toHaveLength(0);
-
-    // Second fast crossing after suppression window -> pluck #1 at t=1044 (speed ~7142 px/s)
-    engine.update([hand(0, false, 300, 100), hand(1, true, 300, 100)], fingertips(0, 300, 100, 1030), 1044);
+    // Cross downward through the string -> one pluck (two active fingers deduped).
+    engine.update([hand(0, false, 200, 140)], fingertips(0, 200, 140, 1048), 1048);
     expect(plucked).toHaveLength(1);
-    expect(plucked[0]!.speedPxPerSec).toBeGreaterThan(600);
-
-    // String-level cooldown is set (140 ms)
-    expect(engine.allStrings[0]!.pluckCooldownUntil).toBe(1184);
-
-    // Rapid re-crossing within the cooldown window -> no second pluck
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 300, 100, 1044), 1058);
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 200, 100, 1058), 1058);
-    expect(plucked).toHaveLength(1);
+    expect(plucked[0]!.speedShortSidePerSec).toBeGreaterThan(1);
   });
 
   it('undo and clear keyboard shortcuts work through the engine', () => {
@@ -204,7 +199,7 @@ describe('string creation engine', () => {
     expect(engine.stringCount).toBe(0);
   });
 
-  it('proximity fallback: near-string fast crossing plucks, far or slow does not', () => {
+  it('sliding along a string does not pluck', () => {
     const { engine, plucked } = makeEngine();
 
     // Create a horizontal string from (100,100) to (300,100)
@@ -213,32 +208,22 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
     expect(engine.stringCount).toBe(1);
 
-    // Seed the previous fingertip position (suppressed frame 1 -> no pluck)
-    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], fingertips(0, 100, 100, 1000), 1016);
-    // First fast crossing after freeze is suppressed (suppression frame 2 -> no pluck)
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 200, 100, 1016), 1030);
+    // Seed far above the string so the finger is armed.
+    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1016), 1016);
+    // Move to 20 px above: outside tap-near (16 px), inside re-arm (32 px).
+    engine.update([hand(0, false, 200, 80)], fingertips(0, 200, 80, 1032), 1032);
     expect(plucked).toHaveLength(0);
 
-    // Second fast crossing after suppression window -> pluck (near + fast)
-    engine.update([hand(0, false, 300, 100), hand(1, true, 300, 100)], fingertips(0, 300, 100, 1030), 1044);
-    expect(plucked).toHaveLength(1);
-
-    // Reset: re-create string after cooldown
-    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1400);
-    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1400);
-    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1400);
-    expect(engine.stringCount).toBe(2);
-
-    // 11px away at high speed -> no pluck (beyond 10px threshold); also suppressed frame 1
-    engine.update([hand(0, false, 200, 111), hand(1, true, 300, 100)], fingertips(0, 200, 111, 1416), 1430);
-    expect(plucked).toHaveLength(1);
-
-    // On the string but slow speed (< 600 px/s) -> no pluck; also suppressed frame 2
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 200, 100, 1430), 1500);
-    expect(plucked).toHaveLength(1);
+    // Slide parallel to the string: no side change, so no pluck.
+    let now = 1032;
+    for (const x of [160, 200, 240, 280]) {
+      now += 16;
+      engine.update([hand(0, false, x, 80)], fingertips(0, x, 80, now), now);
+      expect(plucked).toHaveLength(0);
+    }
   });
 
-  it('shared-endpoint non-pluck: first move after freeze does not spurious pluck', () => {
+  it('a new string cannot be plucked until the creating finger has left it once', () => {
     const { engine, plucked } = makeEngine();
 
     // Create string from (100,100) to (300,100); finger 0 ends at endpoint (100,100)
@@ -248,17 +233,24 @@ describe('string creation engine', () => {
     expect(engine.stringCount).toBe(1);
     expect(plucked).toHaveLength(0);
 
-    // Finger rests on endpoint (no movement yet) -> no pluck
-    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], fingertips(0, 100, 100, 1000), 1016);
+    // Resting on the endpoint: pair state starts unarmed.
+    engine.update([hand(0, false, 100, 100)], fingertips(0, 100, 100, 1016), 1016);
     expect(plucked).toHaveLength(0);
 
-    // First move after freeze: sweeps along the string to midpoint -> must NOT pluck (suppressed)
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 200, 100, 1016), 1030);
+    // Slide along the string: still unarmed.
+    engine.update([hand(0, false, 200, 100)], fingertips(0, 200, 100, 1032), 1032);
     expect(plucked).toHaveLength(0);
 
-    // Subsequent fast crossing -> pluck
-    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], fingertips(0, 100, 100, 1030), 1044);
-    engine.update([hand(0, false, 200, 100), hand(1, true, 300, 100)], fingertips(0, 200, 100, 1044), 1044);
+    // Cross the line while still near the string: still unarmed.
+    engine.update([hand(0, false, 200, 110)], fingertips(0, 200, 110, 1048), 1048);
+    expect(plucked).toHaveLength(0);
+
+    // Move clearly away (> re-arm distance): now armed, but not a crossing.
+    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1064), 1064);
+    expect(plucked).toHaveLength(0);
+
+    // Cross after leaving -> one pluck.
+    engine.update([hand(0, false, 200, 140)], fingertips(0, 200, 140, 1080), 1080);
     expect(plucked).toHaveLength(1);
   });
 
@@ -276,7 +268,7 @@ describe('string creation engine', () => {
     engine.update([hand(0, true, 100, 100)], [], 1100); // 84 ms gone
     engine.update([hand(0, true, 100, 100)], [], 1200); // 184 ms gone -> freeze
     expect(engine.stringCount).toBe(1);
-    expect(created[created.length - 1]!.noteIndex).toBe(21); // 200 px -> D6
+    expect(created[created.length - 1]!.noteIndex).toBe(12); // 200 px -> E5
   });
 
   it('re-pinch within FROZEN 220 ms window does not create a duplicate string', () => {

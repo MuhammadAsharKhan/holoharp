@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { PerfGuard } from '../../src/render/perfGuard'
 
-describe('PerfGuard (Phase 6)', () => {
+describe('PerfGuard (frame work time)', () => {
   it('starts at high quality with high particle cap and full bloom DPR', () => {
     const g = new PerfGuard()
     expect(g.getQuality()).toBe('high')
@@ -10,54 +10,65 @@ describe('PerfGuard (Phase 6)', () => {
     expect(g.getTrailLength()).toBe(1)
   })
 
-  it('downgrades to medium then low only after sustained low FPS', () => {
+  it('stays high for a 30 fps webcam on desktop when frame work time is low', () => {
     const g = new PerfGuard()
-    // 30 fps for well under 2 seconds -> stays high
-    for (let now = 100; now <= 1500; now += 100) g.tick(30, now)
+    // Frames arrive every 33 ms (30 fps) but each frame only costs 3 ms.
+    for (let i = 0; i < 300; i += 1) g.tick(3, 100 + i * 33.333)
+    expect(g.getQuality()).toBe('high')
+  })
+
+  it('downgrades to medium then low only after sustained high work time', () => {
+    const g = new PerfGuard()
+    // 10 ms work is inside the 7..12 ms hysteresis band -> holds high.
+    for (let now = 100; now <= 5000; now += 100) g.tick(10, now)
     expect(g.getQuality()).toBe('high')
 
-    // Cross the 2 second hysteresis -> steps down one tier to medium
-    for (let now = 1600; now <= 2200; now += 100) g.tick(30, now)
+    // Sustained 20 ms work for > 2 s -> steps down one tier to medium.
+    for (let now = 5100; now <= 7600; now += 100) g.tick(20, now)
     expect(g.getQuality()).toBe('medium')
     expect(g.getParticleCap()).toBe(300)
     expect(g.getBloomDprFactor()).toBe(0.5)
 
-    // Another sustained 2 seconds of low FPS -> low
-    for (let now = 2300; now <= 4300; now += 100) g.tick(30, now)
+    // Another sustained 2 s of high work -> low.
+    for (let now = 7700; now <= 9800; now += 100) g.tick(20, now)
     expect(g.getQuality()).toBe('low')
     expect(g.getParticleCap()).toBe(150)
     expect(g.getBloomDprFactor()).toBe(0.35)
     expect(g.getTrailLength()).toBe(0.35)
   })
 
-  it('does not downgrade on a single low-FPS frame', () => {
+  it('does not downgrade on a single high-work frame', () => {
     const g = new PerfGuard()
-    g.tick(10, 100)
-    g.tick(60, 200)
-    g.tick(10, 300)
+    g.tick(100, 100)
+    g.tick(2, 200)
+    g.tick(2, 300)
+    g.tick(2, 400)
+    g.tick(2, 500)
+    g.tick(2, 600)
+    for (let now = 700; now <= 5000; now += 100) g.tick(2, now)
     expect(g.getQuality()).toBe('high')
   })
 
-  it('upgrades back to high after sustained high FPS', () => {
+  it('upgrades back to high after sustained low work time', () => {
     const g = new PerfGuard()
-    // Force into low (two step-downs, ~4 s of sustained low FPS)
+    // Force into low (two step-downs, ~4 s of sustained high work).
     for (let now = 100; now <= 4300; now += 100) g.tick(20, now)
     expect(g.getQuality()).toBe('low')
 
-    // 60 fps steps back up one tier per hysteresis window -> high
-    for (let now = 4400; now <= 8400; now += 100) g.tick(60, now)
+    // 2 ms work steps back up one tier per hysteresis window -> high.
+    for (let now = 4400; now <= 11000; now += 100) g.tick(2, now)
     expect(g.getQuality()).toBe('high')
     expect(g.getParticleCap()).toBe(600)
     expect(g.getBloomDprFactor()).toBe(1)
   })
 
-  it('holds the current quality in the hysteresis band (45-55 fps)', () => {
+  it('holds the current quality in the hysteresis band (7-12 ms)', () => {
     const g = new PerfGuard()
     for (let now = 100; now <= 4300; now += 100) g.tick(20, now)
     expect(g.getQuality()).toBe('low')
 
-    // 50 fps is in the band, should hold low indefinitely
-    for (let now = 4400; now <= 8000; now += 100) g.tick(50, now)
+    // 10 ms is in the band, should hold low indefinitely.
+    for (let now = 4400; now <= 12000; now += 100) g.tick(10, now)
     expect(g.getQuality()).toBe('low')
   })
 
@@ -67,5 +78,13 @@ describe('PerfGuard (Phase 6)', () => {
     expect(g.getParticleCap()).toBe(300)
     expect(g.getBloomDprFactor()).toBe(0.5)
     expect(g.getTrailLength()).toBe(0.6)
+  })
+
+  it('notifies onChange once per quality step', () => {
+    const g = new PerfGuard()
+    const changes: string[] = []
+    g.setOnChange((q) => changes.push(q))
+    for (let now = 100; now <= 4300; now += 100) g.tick(20, now)
+    expect(changes).toEqual(['medium', 'low'])
   })
 })

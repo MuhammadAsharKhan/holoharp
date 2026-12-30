@@ -1,10 +1,26 @@
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import type { Category, NormalizedLandmark } from '@mediapipe/tasks-vision';
-import { createCoverFitMapping, mapVideoToCanvas } from './coordinateMapper';
+import { mapVideoToNormalized } from './coordinateMapper';
 import type { CoverFitMapping, Point2D } from './coordinateMapper';
+import { aspectRatio } from '../coordinates';
 import { StableHandMatcher } from './handIdentity';
-import { clampPinchThresholds, updatePinchState } from './pinch';
-import type { PinchResult } from './pinch';
+import {
+  clampPinchThresholds,
+  createPinchPersistenceState,
+  updatePinchPersistence,
+  updatePinchState,
+} from './pinch';
+import type { PinchPersistenceState, PinchResult } from './pinch';
+import { OneEuroLandmarkFilter } from './oneEuroFilter';
+import {
+  HAND_LOST_GRACE_MS,
+  ONE_EURO_BETA,
+  ONE_EURO_D_CUTOFF,
+  ONE_EURO_MIN_CUTOFF,
+  PINCH_OFF_RATIO,
+  PINCH_ON_RATIO,
+  PINCH_PERSISTENCE_MS,
+} from '../config/feel';
 
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -12,10 +28,19 @@ const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/was
 const MAX_HANDS = 2;
 const LANDMARK_COUNT = 21;
 
+function currentOneEuroConfig() {
+  return {
+    minCutoff: ONE_EURO_MIN_CUTOFF,
+    beta: ONE_EURO_BETA,
+    dCutoff: ONE_EURO_D_CUTOFF,
+  }
+};
+
 export interface TrackedHand {
   id: number;
   handedness: string;
   normalizedLandmarks: readonly NormalizedLandmark[];
+  /** Mirrored cover-fit landmark positions in normalized canvas coords (0..1). */
   mappedLandmarks: Point2D[];
   pinch: PinchResult;
   debugLabel: string;
@@ -29,6 +54,23 @@ export interface TrackerOptions {
   readonly pinchOff?: number;
 }
 
+type MutablePoint = { x: number; y: number };
+
+interface HandState {
+  readonly id: number;
+  handedness: string;
+  readonly filter: OneEuroLandmarkFilter;
+  readonly mappedLandmarks: MutablePoint[];
+  normalizedLandmarks: readonly NormalizedLandmark[];
+  readonly pinch: PinchResult;
+  /** Raw hysteresis state, before the 60 ms persistence gate. */
+  rawPinching: boolean;
+  readonly pinchPersistence: PinchPersistenceState;
+  lastSeenMs: number;
+  debugLabel: string;
+  debugLabelWidth: number;
+}
+
 export class HandTracker {
   private landmarker: HandLandmarker | undefined;
   private lastVideoTime = -1;
@@ -36,19 +78,24 @@ export class HandTracker {
   private mapping: CoverFitMapping;
   /** 'gpu' | 'cpu' | 'unknown' — which delegate the landmarker is running on. */
   private delegate: 'gpu' | 'cpu' | 'unknown' = 'unknown';
-  private pinchOn = 0.18;
-  private pinchOff = 0.28;
+  private pinchOn = PINCH_ON_RATIO;
+  private pinchOff = PINCH_OFF_RATIO;
   private handCount = 0;
   private inferenceTimeMs = 0;
   private readonly matcher = new StableHandMatcher();
   private readonly wristPoints: Point2D[] = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
   private readonly handIds = new Int32Array(MAX_HANDS);
-  private previousPinchIds = new Int32Array(MAX_HANDS).fill(-1);
-  private previousPinch = new Uint8Array(MAX_HANDS);
-  private nextPinchIds = new Int32Array(MAX_HANDS).fill(-1);
-  private nextPinch = new Uint8Array(MAX_HANDS);
-  private readonly thresholdsOn = new Float64Array(MAX_HANDS).fill(0.18);
-  private readonly thresholdsOff = new Float64Array(MAX_HANDS).fill(0.28);
+  private readonly thresholdsOn = new Float64Array(MAX_HANDS).fill(PINCH_ON_RATIO);
+  private readonly thresholdsOff = new Float64Array(MAX_HANDS).fill(PINCH_OFF_RATIO);
+  private readonly rawMapped: MutablePoint[][] = Array.from(
+    { length: MAX_HANDS },
+    () =>
+      Array.from(
+        { length: LANDMARK_COUNT },
+        () => ({ x: 0, y: 0 }),
+      ),
+  );
+  private readonly states = new Map<number, HandState>();
   private readonly hands: TrackedHand[] = Array.from({ length: MAX_HANDS }, () => ({
     id: 0,
     handedness: 'Unknown',
@@ -61,12 +108,13 @@ export class HandTracker {
       ratio: Number.POSITIVE_INFINITY,
       thumbTip: { x: 0, y: 0 },
       indexTip: { x: 0, y: 0 },
+      pinchPoint: { x: 0, y: 0 },
       wrist: { x: 0, y: 0 },
       middleMcp: { x: 0, y: 0 },
     },
   }));
 
-  constructor(mapping: CoverFitMapping, pinchOn = 0.18, pinchOff = 0.28) {
+  constructor(mapping: CoverFitMapping, pinchOn = PINCH_ON_RATIO, pinchOff = PINCH_OFF_RATIO) {
     this.mapping = mapping;
     const thresholds = clampPinchThresholds(pinchOn, pinchOff);
     this.pinchOn = thresholds.pinchOn;
@@ -78,8 +126,8 @@ export class HandTracker {
   static async create(options: TrackerOptions): Promise<HandTracker> {
     const tracker = new HandTracker(
       options.initialMapping,
-      options.pinchOn ?? 0.18,
-      options.pinchOff ?? 0.28,
+      options.pinchOn ?? PINCH_ON_RATIO,
+      options.pinchOff ?? PINCH_OFF_RATIO,
     );
     const vision = await FilesetResolver.forVisionTasks(WASM_URL);
     const baseOptions = {
@@ -137,56 +185,140 @@ export class HandTracker {
     const startedAt = performance.now();
     const result = this.landmarker.detectForVideo(video, timestampMs);
     this.inferenceTimeMs = performance.now() - startedAt;
-    this.updateHands(result.landmarks, result.handedness);
+    this.updateHands(result.landmarks, result.handedness, nowMs);
     return true;
   }
 
-  private updateHands(landmarks: NormalizedLandmark[][], handedness: Category[][]): void {
-    this.handCount = Math.min(landmarks.length, MAX_HANDS);
-    for (let i = 0; i < this.handCount; i += 1) {
-      const wrist = landmarks[i]?.[0];
-      if (wrist) mapVideoToCanvas(wrist, this.mapping, this.wristPoints[i]);
-    }
-    this.matcher.update(this.wristPoints, this.handCount, this.handIds);
+  private createHandState(id: number): HandState {
+    return {
+      id,
+      handedness: 'Unknown',
+      filter: new OneEuroLandmarkFilter(LANDMARK_COUNT),
+      mappedLandmarks: Array.from({ length: LANDMARK_COUNT }, () => ({ x: 0, y: 0 })),
+      normalizedLandmarks: [],
+      pinch: {
+        isPinching: false,
+        ratio: Number.POSITIVE_INFINITY,
+        thumbTip: { x: 0, y: 0 },
+        indexTip: { x: 0, y: 0 },
+        pinchPoint: { x: 0, y: 0 },
+        wrist: { x: 0, y: 0 },
+        middleMcp: { x: 0, y: 0 },
+      },
+      rawPinching: false,
+      pinchPersistence: createPinchPersistenceState(false),
+      lastSeenMs: 0,
+      debugLabel: '',
+      debugLabelWidth: 96,
+    };
+  }
 
-    this.nextPinch.fill(0);
-    this.nextPinchIds.fill(-1);
-    for (let handIndex = 0; handIndex < this.handCount; handIndex += 1) {
-      const source = landmarks[handIndex]!;
-      const hand = this.hands[handIndex]!;
-      hand.id = this.handIds[handIndex]!;
-      hand.handedness = handedness[handIndex]?.[0]?.categoryName ?? 'Unknown';
-      hand.normalizedLandmarks = source;
-      for (let i = 0; i < LANDMARK_COUNT; i += 1) {
-        const landmark = source[i];
-        const mapped = hand.mappedLandmarks[i]!;
-        if (landmark) mapVideoToCanvas(landmark, this.mapping, mapped);
+  private updateHands(
+    landmarks: NormalizedLandmark[][],
+    handedness: Category[][],
+    detectionTimeMs: number = performance.now(),
+  ): void {
+    const detectedCount = Math.min(landmarks.length, MAX_HANDS);
+    for (let i = 0; i < detectedCount; i += 1) {
+      const wrist = landmarks[i]?.[0];
+      if (wrist) mapVideoToNormalized(wrist, this.mapping, this.wristPoints[i]);
+    }
+    this.matcher.update(
+      this.wristPoints,
+      detectedCount,
+      this.handIds,
+      detectionTimeMs,
+      HAND_LOST_GRACE_MS,
+    );
+
+    const aspect = aspectRatio(this.mapping.canvasWidth, this.mapping.canvasHeight);
+    const detectedStates: HandState[] = [];
+
+    for (let i = 0; i < detectedCount; i += 1) {
+      const source = landmarks[i]!;
+      const id = this.handIds[i]!;
+      let state = this.states.get(id);
+      if (!state) {
+        state = this.createHandState(id);
+        this.states.set(id, state);
       }
-      let previousPinching = false;
-      for (let previousIndex = 0; previousIndex < MAX_HANDS; previousIndex += 1) {
-        if (this.previousPinchIds[previousIndex] === hand.id) {
-          previousPinching = this.previousPinch[previousIndex] === 1;
-          break;
+      state.handedness = handedness[i]?.[0]?.categoryName ?? 'Unknown';
+      state.normalizedLandmarks = source;
+
+      const rawRow = this.rawMapped[i]!;
+      for (let j = 0; j < LANDMARK_COUNT; j += 1) {
+        const landmark = source[j];
+        const raw = rawRow[j]!;
+        if (landmark) {
+          mapVideoToNormalized(landmark, this.mapping, raw);
+        } else {
+          raw.x = state.mappedLandmarks[j]!.x;
+          raw.y = state.mappedLandmarks[j]!.y;
         }
       }
-      const pinch = updatePinchState(
-        previousPinching,
-        source,
-        hand.mappedLandmarks,
-        this.thresholdsOn[handIndex]!,
-        this.thresholdsOff[handIndex]!,
-        hand.pinch,
+
+      state.filter.filter(
+        rawRow,
+        detectionTimeMs,
+        currentOneEuroConfig(),
+        state.mappedLandmarks,
+        LANDMARK_COUNT,
       );
-      hand.debugLabel = `H${hand.id} · ${Number.isFinite(pinch.ratio) ? pinch.ratio.toFixed(2) : '—'}`;
-      this.nextPinchIds[handIndex] = hand.id;
-      this.nextPinch[handIndex] = pinch.isPinching ? 1 : 0;
+
+      updatePinchState(
+        state.rawPinching,
+        source,
+        state.mappedLandmarks,
+        this.thresholdsOn[i]!,
+        this.thresholdsOff[i]!,
+        state.pinch,
+        aspect,
+      );
+      state.rawPinching = state.pinch.isPinching;
+      const committedPinching = updatePinchPersistence(
+        state.pinchPersistence,
+        state.rawPinching,
+        detectionTimeMs,
+        PINCH_PERSISTENCE_MS,
+      );
+      state.pinch.isPinching = committedPinching;
+      state.lastSeenMs = detectionTimeMs;
+      state.debugLabel = `H${id} · ${
+        Number.isFinite(state.pinch.ratio) ? state.pinch.ratio.toFixed(2) : '—'
+      }`;
+      detectedStates.push(state);
     }
-    const oldIds = this.previousPinchIds;
-    this.previousPinchIds = this.nextPinchIds;
-    this.nextPinchIds = oldIds;
-    const oldStates = this.previousPinch;
-    this.previousPinch = this.nextPinch;
-    this.nextPinch = oldStates;
+
+    const activeStates: HandState[] = [...detectedStates];
+    const ghosts: HandState[] = [];
+    for (const state of this.states.values()) {
+      if (detectedStates.indexOf(state) !== -1) continue;
+      const elapsed = detectionTimeMs - state.lastSeenMs;
+      if (elapsed >= 0 && elapsed <= HAND_LOST_GRACE_MS) ghosts.push(state);
+    }
+    ghosts.sort((a, b) => b.lastSeenMs - a.lastSeenMs || a.id - b.id);
+    for (const ghost of ghosts) {
+      if (activeStates.length >= MAX_HANDS) break;
+      activeStates.push(ghost);
+    }
+
+    for (const state of Array.from(this.states.values())) {
+      if (activeStates.indexOf(state) === -1) this.states.delete(state.id);
+    }
+
+    this.handCount = activeStates.length;
+    for (let slot = 0; slot < MAX_HANDS; slot += 1) {
+      const target = this.hands[slot]!;
+      const state = activeStates[slot];
+      if (!state) continue;
+      target.id = state.id;
+      target.handedness = state.handedness;
+      target.normalizedLandmarks = state.normalizedLandmarks;
+      target.mappedLandmarks = state.mappedLandmarks;
+      target.pinch = state.pinch;
+      target.debugLabel = state.debugLabel;
+      target.debugLabelWidth = state.debugLabelWidth;
+    }
   }
 
   get trackedHands(): readonly TrackedHand[] {
@@ -209,5 +341,7 @@ export class HandTracker {
   close(): void {
     this.landmarker?.close();
     this.landmarker = undefined;
+    this.states.clear();
+    this.handCount = 0;
   }
 }

@@ -1,16 +1,15 @@
 /**
  * Karplus-Strong AudioWorkletProcessor.
  *
- * Runs the plucked-string synthesis on the audio thread. Voices are started
- * via port messages ({type:'noteOn', voiceId, frequency, velocity, brightness})
- * and are automatically removed when they decay below audibility.
+ * Uses the shared DSP core (./karplus-core.js) so worklet voices match the
+ * AudioBuffer fallback exactly. Voice design parameters are computed on the
+ * main thread from src/config/feel.ts and sent in the noteOn message.
  *
- * Stereo output: each voice is panned between left and right using
- * equal-power panning.
- *
- * NOTE: This file is served to AudioWorklet.addModule() raw — it must stay
- * plain JavaScript (no TypeScript syntax).
+ * NOTE: This file is loaded by AudioWorklet.addModule() as a static asset, so
+ * it must stay plain JavaScript and only import sibling static files.
  */
+
+import { KarplusVoice, panGains } from './karplus-core.js'
 
 class KarplusProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -21,116 +20,87 @@ class KarplusProcessor extends AudioWorkletProcessor {
       const msg = event.data
       switch (msg.type) {
         case 'noteOn': {
-          const {
-            voiceId,
-            frequency,
-            velocity,
-            brightness,
-            pan,
-          } = msg
-          const N = Math.max(8, Math.floor(sampleRate / frequency))
-          const frac = sampleRate / frequency - N
-          const allPassC = (1 - frac) / (1 + frac)
-          const loopCoeff = Math.max(
-            0.1,
-            Math.min(0.95, 0.5 + (brightness - 0.6) * (0.4 / 0.9)),
-          )
-
-          const delayLine = new Float32Array(N)
-          for (let i = 0; i < N; i += 1) {
-            delayLine[i] = (Math.random() * 2 - 1) * velocity
-          }
-
-          // Equal-power pan: pan -1..1 -> gains
-          const angle = ((pan + 1) * Math.PI) / 4
-          const panL = Math.cos(angle)
-          const panR = Math.sin(angle)
-
-          this.voices.set(voiceId, {
-            id: voiceId,
-            frequency,
-            delayLine,
-            readPos: 0,
-            xPrev: 0,
-            yPrev: 0,
-            loopCoeff,
-            gain: velocity,
-            panL,
-            panR,
-            active: true,
+          if (!msg.params) break
+          const voice = new KarplusVoice(msg.params)
+          const gains = panGains(msg.pan ?? 0)
+          this.voices.set(msg.voiceId, {
+            id: msg.voiceId,
+            voice,
+            gainL: gains.left,
+            gainR: gains.right,
+            startTime:
+              typeof msg.startTime === 'number' && Number.isFinite(msg.startTime)
+                ? msg.startTime
+                : 0,
           })
           break
         }
         case 'noteOff': {
-          const v = this.voices.get(msg.voiceId)
-          if (v) v.active = false
+          const entry = this.voices.get(msg.voiceId)
+          if (entry) {
+            entry.voice.startFade(
+              msg.fadeSeconds ?? entry.voice.params.fadeSeconds ?? 0,
+            )
+          }
           break
         }
         case 'clear': {
-          this.voices.clear()
+          const fade = msg.fadeSeconds ?? 0
+          if (fade > 0) {
+            for (const entry of this.voices.values()) {
+              entry.voice.startFade(fade)
+            }
+          } else {
+            this.voices.clear()
+          }
           break
         }
       }
     }
   }
 
-  process(inputs, outputs, parameters) {
+  process(inputs, outputs) {
     const output = outputs[0]
+    if (!output || output.length === 0) return true
     const outL = output[0]
-    const outR = output[1]
+    const outR = output[1] ?? null
+    const frames = outL.length
 
-    const sampleRate = this.sampleRate
-
-    // Zero outputs
-    for (let i = 0; i < outL.length; i += 1) {
+    for (let i = 0; i < frames; i += 1) {
       outL[i] = 0
-      outR[i] = 0
+      if (outR && outR !== outL) outR[i] = 0
     }
 
     const deadVoices = []
+    const workletNow = typeof currentTime === 'number' ? currentTime : 0
 
-    for (const [voiceId, voice] of this.voices) {
+    for (const [voiceId, entry] of this.voices) {
+      const voice = entry.voice
       if (!voice.active) {
         deadVoices.push(voiceId)
+        this.port.postMessage({ type: 'voiceDone', voiceId })
         continue
       }
+      // Scheduled voice: stay silent until its crossing-time start is reached.
+      if (workletNow < entry.startTime) continue
 
-      const N = voice.delayLine.length
-      const frac = sampleRate / voice.frequency - N
-      const allPassC = (1 - frac) / (1 + frac)
-
-      let rms = 0
+      let sumSquares = 0
       let count = 0
-
-      for (let i = 0; i < outL.length; i += 1) {
-        const x = voice.delayLine[voice.readPos]
-
-        // All-pass fractional delay
-        const y = -allPassC * x + voice.xPrev + allPassC * voice.yPrev
-        voice.xPrev = x
-        voice.yPrev = y
-
-        // Loop filter
-        const nextPos = (voice.readPos + 1) % N
-        const filtered =
-          voice.loopCoeff * voice.delayLine[voice.readPos] +
-          (1 - voice.loopCoeff) * voice.delayLine[nextPos]
-        voice.delayLine[voice.readPos] = filtered
-        voice.readPos = nextPos
-
-        const sample = y * voice.gain
-        outL[i] += sample * voice.panL
-        outR[i] += sample * voice.panR
-
-        rms += sample * sample
+      for (let i = 0; i < frames; i += 1) {
+        const sample = voice.processSample()
+        if (outR && outR !== outL) {
+          outL[i] += sample * entry.gainL
+          outR[i] += sample * entry.gainR
+        } else {
+          outL[i] += sample * (entry.gainL + entry.gainR) * 0.70710678
+        }
+        sumSquares += sample * sample
         count += 1
+        if (!voice.active) break
       }
 
-      const voiceRms = count > 0 ? Math.sqrt(rms / count) : 0
-
-      // Deactivate voice when it decays below audibility and tell the main
-      // thread so it can drop the (now silent) node from its voice map.
-      if (voiceRms < 1e-4) {
+      const rms = count > 0 ? Math.sqrt(sumSquares / count) : 0
+      if (!voice.active || rms < voice.params.silenceRms) {
         voice.active = false
         deadVoices.push(voiceId)
         this.port.postMessage({ type: 'voiceDone', voiceId })

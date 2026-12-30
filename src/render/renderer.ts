@@ -9,14 +9,18 @@
  *   5. Bloom overlay — 0.5x offscreen, 12 px blur     (bloom.ts)
  *   6. Telemetry HUD (DOM, rendered above the canvas)
  *
- * The loop prefers requestVideoFrameCallback (syncs with video decode) and falls
- * back to requestAnimationFrame. Canvas sizing is DPR-aware. The hot path avoids
- * per-frame allocations (reused pinch-ratio buffer; particle pool is preallocated).
+ * The loop runs on requestAnimationFrame at display rate and runs hand detection
+ * only on new decoded video frames. All model points are stored in normalized
+ * canvas coordinates and converted to pixels only for drawing and hit testing.
+ * Canvas sizing is DPR-aware. The hot path avoids per-frame allocations (reused
+ * pinch-ratio buffer; particle pool is preallocated).
  */
 
 import { createCoverFitMapping } from '../tracking/coordinateMapper'
+import { aspectRatio, shortSideScaleX, shortSideScaleY } from '../coordinates'
+import { HOVER_RADIUS, PLUCK_WOBBLE_AMPLITUDE_GAIN } from '../config/feel'
 import { HandTracker } from '../tracking/handTracker'
-import type { TelemetrySnapshot } from './telemetry'
+import { frameAgeMs, type TelemetrySnapshot } from './telemetry'
 import { StringCreationEngine } from '../gestures/stringCreation'
 import { drawCameraFrame } from './cameraGrade'
 import { noteAccentColor } from './stringRenderer'
@@ -29,7 +33,7 @@ const BLOOM_ALPHA = 0.4
 interface FrameHand {
   readonly id: number
   readonly pinch: boolean
-  readonly indexTip: { readonly x: number; readonly y: number }
+  readonly pinchPoint: { readonly x: number; readonly y: number }
 }
 
 interface FrameFingertip {
@@ -69,10 +73,24 @@ export class Renderer {
   private liteMode = false
   private detectionIntervalMs = 0
   private lastDetectionAt = -Infinity
+  private lastVideoTimeSeen = -1
+  private lastFrameChangeAt = 0
 
   /** Measured rolling FPS (0 until the first sample completes). */
   getFps(): number {
     return this.fps
+  }
+
+  /** Last measured MediaPipe inference time in ms (0 before the first run). */
+  getInferenceMs(): number {
+    return this.inferenceMs
+  }
+
+  /** Age in ms of the camera frame currently being drawn (NaN before the
+   *  first decoded frame). Updated whenever `video.currentTime` advances. */
+  getCameraFrameAgeMs(now: number): number {
+    if (!this.trackingEnabled) return Number.NaN
+    return frameAgeMs(now, this.lastFrameChangeAt)
   }
 
   constructor(
@@ -98,17 +116,23 @@ export class Renderer {
     stringId: string,
     hitPoint: { x: number; y: number },
     started: number,
-    speedPxPerSec: number,
+    speedShortSidePerSec: number,
   ): void {
     // Resolve the plucked string's note accent so the burst/ring match it.
     let accent: string | undefined
     for (const s of this.engine.allStrings) {
       if (s.id === stringId) {
-        accent = noteAccentColor(s.noteIndex)
+        accent = noteAccentColor(s.degreeIndex)
         break
       }
     }
-    this.strings.notePlucked(stringId, hitPoint, started, speedPxPerSec / 300, accent)
+    this.strings.notePlucked(
+      stringId,
+      hitPoint,
+      started,
+      speedShortSidePerSec * PLUCK_WOBBLE_AMPLITUDE_GAIN,
+      accent,
+    )
   }
 
   /** Retire a pluck effect when its string is removed. */
@@ -160,31 +184,46 @@ export class Renderer {
     this.trackingEnabled = enabled
   }
 
-  /** Find the closest point on any fixed string segment to (x, y), if within radius. */
+  /** Find the closest point on any fixed string segment to (x, y), if within
+   *  radius. All coordinates are normalized; radius and distance are in canvas
+   *  short-side units. Returns a normalized point. */
   private findNearestStringPoint(
     strings: ReadonlyArray<{ p1: { x: number; y: number }; p2: { x: number; y: number } }>,
     x: number,
     y: number,
     radius: number,
+    aspect: number,
   ): { x: number; y: number } | null {
     let best: { x: number; y: number; dist: number } | null = null
+    const sx = shortSideScaleX(aspect)
+    const sy = shortSideScaleY(aspect)
+    const px = x * sx
+    const py = y * sy
     for (const s of strings) {
-      const dx = s.p2.x - s.p1.x
-      const dy = s.p2.y - s.p1.y
-      const t = ((x - s.p1.x) * dx + (y - s.p1.y) * dy) / (dx * dx + dy * dy + 0.001)
+      const ax = s.p1.x * sx
+      const ay = s.p1.y * sy
+      const dx = (s.p2.x - s.p1.x) * sx
+      const dy = (s.p2.y - s.p1.y) * sy
+      const lenSq = dx * dx + dy * dy
+      const t = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0
       const tClamped = Math.max(0, Math.min(1, t))
-      const cx = s.p1.x + tClamped * dx
-      const cy = s.p1.y + tClamped * dy
-      const dist = Math.hypot(x - cx, y - cy)
+      const cx = ax + tClamped * dx
+      const cy = ay + tClamped * dy
+      const dist = Math.hypot(px - cx, py - cy)
       if (dist <= radius && (best === null || dist < best.dist)) {
-        best = { x: cx, y: cy, dist }
+        best = {
+          x: s.p1.x + tClamped * (s.p2.x - s.p1.x),
+          y: s.p1.y + tClamped * (s.p2.y - s.p1.y),
+          dist,
+        }
       }
     }
     return best === null ? null : { x: best.x, y: best.y }
   }
 
   /**
-   * One frame. Call from the render loop (requestVideoFrameCallback or rAF).
+   * One frame. Call from the render loop (rAF). Hand detection and gesture
+   * updates run only when a new video frame produced new hand data.
    * `lastEvent` is the latest pluck event string owned by main.ts.
    */
   render(now: number, lastEvent: string): void {
@@ -198,7 +237,25 @@ export class Renderer {
 
     this.ctx.clearRect(0, 0, width, height)
 
+    // Frame-age bookkeeping: currentTime advances once per decoded frame, so
+    // the time since the last advance approximates the displayed frame's age.
+    if (this.video.currentTime !== this.lastVideoTimeSeen) {
+      this.lastVideoTimeSeen = this.video.currentTime
+      this.lastFrameChangeAt = now
+    }
+
     // --- Layer 1: mirrored video with cinematic grade -----------------------
+    // Rebuild cover-fit geometry every frame so the camera frame matches the
+    // current canvas backing size (resize / fullscreen / DPR change).
+    if (this.video.readyState >= 2 && this.video.videoWidth > 0) {
+      createCoverFitMapping(
+        width,
+        height,
+        this.video.videoWidth,
+        this.video.videoHeight,
+        this.mapping,
+      )
+    }
     // Only draw once the video has enough data (readyState >= 2) and has
     // started playing (currentTime > 0). On iOS the video can take a moment
     // to begin decoding after getUserMedia; drawing before then yields a
@@ -210,67 +267,70 @@ export class Renderer {
     // --- Tracking + gesture engine -----------------------------------------
     let count = 0
     const trackedHands = this.tracker?.trackedHands ?? []
+    if (this.trackingEnabled && this.tracker !== null) {
+      count = this.tracker.count
+    }
     if (this.trackingEnabled && this.tracker !== null && this.video.readyState >= 2 && this.video.videoWidth > 0) {
-      createCoverFitMapping(
-        width,
-        height,
-        this.video.videoWidth,
-        this.video.videoHeight,
-        this.mapping,
-      )
       this.tracker.setMapping(this.mapping)
-      // Throttle inference on slow devices: skip frames while a previous
-      // detect would still be running (detectForVideo is synchronous, so the
-      // interval keeps the render loop responsive between inferences).
+      // Hand detection runs only on a new decoded video frame. Rendering
+      // runs on requestAnimationFrame at display rate, so camera rate (often
+      // 30 fps) never limits the render loop.
       if (
         now - this.lastDetectionAt >= this.detectionIntervalMs &&
         this.tracker.detectIfNewFrame(this.video, now)
       ) {
         this.lastDetectionAt = now
         this.inferenceMs = this.tracker.inferenceMs
-      }
 
-      count = this.tracker.count
-      const tracked = trackedHands
-      const hands: FrameHand[] = []
-      const fingertips: FrameFingertip[] = []
-      const ratios = this.pinchRatios
+        // New hand landmarks arrived: feed the gesture engine with the
+        // detection timestamp so pluck speed is detection-to-detection, and
+        // skip gesture updates entirely between detections.
+        count = this.tracker.count
+        const tracked = trackedHands
+        const hands: FrameHand[] = []
+        const fingertips: FrameFingertip[] = []
+        const ratios = this.pinchRatios
+        const aspect = aspectRatio(width, height)
 
-      // Hover detection: any fingertip within 18px of a fixed string -> glint.
-      // Hoist the string list — engine.allStrings allocates a fresh array and
-      // this runs once per fingertip per frame otherwise.
-      const frameStrings = this.engine.allStrings
-      let hoverX: number | null = null
-      let hoverY: number | null = null
-      const HOVER_RADIUS = 18
+        // Hover detection: any fingertip near a fixed string -> glint.
+        // Hoist the string list — engine.allStrings allocates a fresh array and
+        // this runs once per fingertip per frame otherwise.
+        const frameStrings = this.engine.allStrings
+        let hoverX: number | null = null
+        let hoverY: number | null = null
 
-      for (let i = 0; i < count; i += 1) {
-        const h = tracked[i]!
-        const lm8 = h.mappedLandmarks[8]!
-        hands.push({ id: h.id, pinch: h.pinch.isPinching, indexTip: { x: lm8.x, y: lm8.y } })
-        ratios[i] = h.pinch.ratio
+        for (let i = 0; i < count; i += 1) {
+          const h = tracked[i]!
+          const pinchPoint = h.pinch.pinchPoint
+          hands.push({
+            id: h.id,
+            pinch: h.pinch.isPinching,
+            pinchPoint: { x: pinchPoint.x, y: pinchPoint.y },
+          })
+          ratios[i] = h.pinch.ratio
 
-        // Track ALL fingertips (thumb 4, index 8, middle 12, ring 16, pinky 20)
-        // for reliable pluck + hover detection.
-        for (const tipId of [4, 8, 12, 16, 20]) {
-          const lm = h.mappedLandmarks[tipId]!
-          fingertips.push({ id: h.id, tip: tipId, x: lm.x, y: lm.y, now })
+          // Track ALL fingertips (thumb 4, index 8, middle 12, ring 16, pinky 20)
+          // for reliable pluck + hover detection.
+          for (const tipId of [4, 8, 12, 16, 20]) {
+            const lm = h.mappedLandmarks[tipId]!
+            fingertips.push({ id: h.id, tip: tipId, x: lm.x, y: lm.y, now })
 
-          // Hover: fingertip near a fixed string -> show crosshair glint.
-          if (hoverX === null) {
-            const near = this.findNearestStringPoint(frameStrings, lm.x, lm.y, HOVER_RADIUS)
-            if (near !== null) {
-              hoverX = near.x
-              hoverY = near.y
+            // Hover: fingertip near a fixed string -> show crosshair glint.
+            if (hoverX === null) {
+              const near = this.findNearestStringPoint(frameStrings, lm.x, lm.y, HOVER_RADIUS, aspect)
+              if (near !== null) {
+                hoverX = near.x
+                hoverY = near.y
+              }
             }
           }
         }
+
+        // Set hover glint on the string renderer.
+        this.strings.setHoverPoint(hoverX, hoverY)
+
+        this.engine.update(hands, fingertips, now)
       }
-
-      // Set hover glint on the string renderer.
-      this.strings.setHoverPoint(hoverX, hoverY)
-
-      this.engine.update(hands, fingertips, now)
     }
 
     // --- Layer 2: fixed strings (glow, orbs, pluck rings, labels) ----------
@@ -280,14 +340,15 @@ export class Renderer {
     // --- Sparkle dust along strings + hover glint ---------------------------
     this.strings.updateSparkles(dt)
     this.strings.drawSparkles(this.ctx)
-    this.strings.drawHoverGlint(this.ctx)
+    this.strings.drawHoverGlint(this.ctx, width, height)
 
-    // --- Layer 3: active string (stretching beam) ---------------------------
+    // --- Layer 3: active string (stretching beam + note preview) -----------
     // Sparkle/starburst particles live inside StringRenderer's own pool.
-    this.strings.drawActiveString(this.ctx, this.engine.activeStretch, now)
+    this.strings.drawActiveString(this.ctx, this.engine.activeStretch, now, width, height)
+    this.strings.drawDeleteProgress(this.ctx, this.engine.deleteProgress, now, width, height)
 
     // --- Layer 4: luminous tapered hand skeletons ---------------------------
-    this.hands.draw(this.ctx, trackedHands, count, now)
+    this.hands.draw(this.ctx, trackedHands, count, now, width, height)
 
     // --- Layer 5: bloom overlay (bright layers only) ------------------------
     if (this.bloomEnabled) {
@@ -301,8 +362,8 @@ export class Renderer {
         height,
         bloomDpr,
         (bctx) => {
-          this.strings.drawFixedBright(bctx, strings)
-          this.hands.drawBright(bctx, trackedHands, count, now)
+          this.strings.drawFixedBright(bctx, strings, width, height)
+          this.hands.drawBright(bctx, trackedHands, count, now, width, height)
         },
       )
       this.bloom.composite(this.ctx, width, height, BLOOM_ALPHA)

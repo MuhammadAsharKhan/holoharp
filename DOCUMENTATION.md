@@ -220,9 +220,10 @@ This matters because the gesture engine tracks hands by ID.
 
 - `ratio = distance(thumbTip[4], indexTip[8]) / palmScale`, where
   `palmScale = distance(wrist[0], middleMcp[9])` — scale-invariant.
-- Hysteresis: enters pinch at `ratio <= pinchOn` (default 0.18), exits at
-  `ratio < pinchOff` (default 0.28). `clampPinchThresholds` enforces
-  `0.01 ≤ on ≤ 0.93`, `on + 0.06 ≤ off ≤ 0.99`.
+- Hysteresis: enters pinch at `ratio <= pinchOn` (default 0.18); stays
+  pinching while `ratio < pinchOff`; exits at `ratio >= pinchOff` (default 0.28).
+  `clampPinchThresholds` enforces `0.01 ≤ on ≤ 0.93`,
+  `on + 0.06 ≤ off ≤ 0.99`.
 - Degenerate input (<21 landmarks or zero palm scale) → `ratio = ∞`,
   never pinching.
 - The pinch slider in the dock maps UI 0..1 → `pinchOn = 0.08 + v*0.2`

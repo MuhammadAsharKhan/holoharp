@@ -190,6 +190,7 @@ vi.mock('../../src/audio/audioEngine', () => {
     isSuspended: false,
     setMuted: vi.fn(),
     setReverbSend: vi.fn(),
+    setNotes: vi.fn(),
     playNote: vi.fn(),
     activeVoiceCount: 0,
     stopAllVoices: vi.fn(),
@@ -217,6 +218,7 @@ vi.mock('../../src/ui/hud', () => ({
 vi.mock('../../src/ui/scaleStrip', () => ({
   ScaleStrip: class {
     setActive = vi.fn()
+    setNotes = vi.fn()
   },
 }))
 
@@ -233,6 +235,7 @@ vi.mock('../../src/ui/controls', () => ({
     setThemeLabel = vi.fn()
     setRecordVisible = vi.fn()
     setRecordActive = vi.fn()
+    setScale = vi.fn()
   },
 }))
 

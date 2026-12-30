@@ -17,10 +17,10 @@ export interface LiveEvent {
 
 /** Format a pluck event for the live tracking panel. */
 export function formatPluckEvent(
-  speedPxPerSec: number,
+  speedShortSidePerSec: number,
   noteName: string,
 ): string {
-  return `flick ${Math.round(speedPxPerSec)} px/s  →  play ${noteName}`;
+  return `flick ${Math.round(speedShortSidePerSec)} short-sides/s  →  play ${noteName}`;
 }
 
 /** Format a stringCreated event for the live tracking panel. */
@@ -31,6 +31,17 @@ export function formatStringCreatedEvent(noteName: string): string {
 /** Format a pinch event for the live tracking panel. */
 export function formatPinchEvent(ratio: number): string {
   return `pinch gap ${ratio.toFixed(2)}`;
+}
+
+/**
+ * Age in ms of the camera frame currently on screen: `nowMs` minus the last
+ * time `video.currentTime` advanced. Returns NaN before the first frame.
+ */
+export function frameAgeMs(nowMs: number, lastFrameChangeMs: number): number {
+  if (!Number.isFinite(lastFrameChangeMs) || lastFrameChangeMs <= 0) {
+    return Number.NaN;
+  }
+  return Math.max(0, nowMs - lastFrameChangeMs);
 }
 
 export function createTelemetryUpdater(root: HTMLElement): (snapshot: TelemetrySnapshot, nowMs: number) => void {

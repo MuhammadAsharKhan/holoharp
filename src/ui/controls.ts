@@ -2,12 +2,15 @@
  * HoloHarp Phase 5 — Control dock (bottom-center).
  *
  * Glassmorphic dock with buttons/sliders:
- *   Mute / Unmute (Space), Reverb slider, Clear (R), Undo (U),
- *   Toggle HUD (H), Theme (1/2/3), Fullscreen (F), Record clip (Phase 6).
+ *   Mute / Unmute (Space), Reverb slider, Scale selector, Clear (R),
+ *   Reset to harp, Undo (U), Toggle HUD (H), Theme (1/2/3), Fullscreen (F),
+ *   Record clip (Phase 6).
  *
  * All buttons have aria-labels, focus-visible styles, and >= 44px touch
  * targets on mobile.
  */
+
+import { DEFAULT_SCALE_ID, SCALES, type ScaleId } from '../audio/scale'
 
 export interface ControlsCallbacks {
   readonly onMuteToggle: () => void
@@ -15,12 +18,14 @@ export interface ControlsCallbacks {
   readonly onBrightnessChange: (value: number) => void
   readonly onPinchChange: (value: number) => void
   readonly onClear: () => void
+  readonly onResetHarp: () => void
   readonly onUndo: () => void
   readonly onToggleHUD: () => void
   readonly onThemeChange: (theme: string) => void
   readonly onFullscreen: () => void
   readonly onRecord: () => void
   readonly onHelp: () => void
+  readonly onScaleChange: (scaleId: ScaleId) => void
 }
 
 const isMobile = () => window.innerWidth < 768
@@ -34,6 +39,7 @@ export class Controls {
   private brightnessSlider!: HTMLInputElement
   private pinchSlider!: HTMLInputElement
   private themeBtn!: HTMLButtonElement
+  private scaleSelect!: HTMLSelectElement
   private recordBtn: HTMLButtonElement | null = null
 
   constructor(container: HTMLElement, callbacks: ControlsCallbacks) {
@@ -148,6 +154,27 @@ export class Controls {
     })
     this.container.appendChild(this.pinchSlider)
 
+    // Scale selector
+    const scaleLabel = document.createElement('span')
+    scaleLabel.className = 'label'
+    scaleLabel.textContent = 'Scale'
+    this.container.appendChild(scaleLabel)
+
+    this.scaleSelect = document.createElement('select')
+    this.scaleSelect.className = 'dock-select'
+    this.scaleSelect.value = DEFAULT_SCALE_ID
+    this.scaleSelect.setAttribute('aria-label', 'Musical scale')
+    for (const scale of SCALES) {
+      const option = document.createElement('option')
+      option.value = scale.id
+      option.textContent = scale.label
+      this.scaleSelect.appendChild(option)
+    }
+    this.scaleSelect.addEventListener('change', () => {
+      this.callbacks.onScaleChange(this.scaleSelect.value as ScaleId)
+    })
+    this.container.appendChild(this.scaleSelect)
+
     // Clear
     const clearBtn = document.createElement('button')
     clearBtn.type = 'button'
@@ -156,6 +183,15 @@ export class Controls {
     clearBtn.setAttribute('aria-label', 'Clear all strings')
     clearBtn.addEventListener('click', () => this.callbacks.onClear())
     this.container.appendChild(clearBtn)
+
+    // Reset to the ready-tuned harp
+    const resetHarpBtn = document.createElement('button')
+    resetHarpBtn.type = 'button'
+    resetHarpBtn.className = 'dock-btn'
+    resetHarpBtn.textContent = 'Reset to harp'
+    resetHarpBtn.setAttribute('aria-label', 'Reset to harp')
+    resetHarpBtn.addEventListener('click', () => this.callbacks.onResetHarp())
+    this.container.appendChild(resetHarpBtn)
 
     // Undo
     const undoBtn = document.createElement('button')
@@ -211,6 +247,11 @@ export class Controls {
     helpBtn.setAttribute('aria-label', 'Reopen onboarding')
     helpBtn.addEventListener('click', () => this.callbacks.onHelp())
     this.container.appendChild(helpBtn)
+  }
+
+  /** Sync the scale selector without firing the change callback. */
+  setScale(scaleId: ScaleId): void {
+    this.scaleSelect.value = scaleId
   }
 
   setThemeLabel(theme: string): void {

@@ -1,37 +1,47 @@
 /**
- * HoloHarp Phase 3 audio engine.
+ * HoloHarp audio engine.
  *
- * Builds a Web Audio graph:
- *   voice bus → dry gain (0.8) → sum bus
- *   voice bus → reverb send (0.35) → ConvolverNode → wet (0.5) → sum bus
- *   sum bus → DynamicsCompressor (-24 dB threshold, 12 knee, 4 ratio,
- *                                3 ms attack, 250 ms release)
- *            → master gain (0.8) → destination
+ * Graph:
+ *   voice nodes → dry gain → sum bus
+ *   voice nodes → reverb send → stereo ConvolverNode → wet → sum bus
+ *   sum bus → gentle limiter → master gain → destination / recorder tap
  *
- * Voice management: 16-voice polyphony with oldest-voice stealing.
- * Synthesis: AudioWorkletProcessor (preferred) with AudioBufferSourceNode
- * fallback (pre-rendered Karplus-Strong buffers for all 24 scale notes).
+ * Voices: shared Karplus-Strong core in AudioWorkletProcessor (preferred) or
+ * an AudioBufferSourceNode rendered by the same core (fallback). Every voice
+ * uses the same tuning, T60 decay, excitation, body resonance, pan, and fades.
  *
- * Reverb: procedural exponentially-decaying noise impulse response (2.2 s).
+ * Voice management: fixed polyphony, oldest voice faded out on steal,
+ * same-string retrigger fades the previous voice instead of stacking, and
+ * mute fades all voices out over ~10 ms.
  */
 
-import { NOTES } from './scale'
-import { renderKarplusStrong } from './karplusStrong'
-
-const MAX_VOICES = 16
-const SAMPLE_RATE = 44100
-const REVERB_DURATION_SECONDS = 2.2
-const REVERB_SEND = 0.35
-const REVERB_WET = 0.5
-const DRY_GAIN = 0.8
-const MASTER_GAIN = 0.8
-
-// Compressor settings
-const COMPRESSOR_THRESHOLD = -24
-const COMPRESSOR_KNEE = 12
-const COMPRESSOR_RATIO = 4
-const COMPRESSOR_ATTACK = 0.003
-const COMPRESSOR_RELEASE = 0.25
+import { NOTES, type NoteInfo } from './scale'
+import { AUDIO_CONFIG } from './audioConfig'
+import {
+  createVoiceParams,
+  generateReverbIR,
+  renderVoiceStereo,
+} from './karplus-core'
+import type { VoiceParams } from './karplus-core'
+import {
+  AUDIO_CONTEXT_SAMPLE_RATE,
+  AUDIO_DRY_GAIN,
+  AUDIO_LIMITER_ATTACK_SECONDS,
+  AUDIO_LIMITER_KNEE_DB,
+  AUDIO_LIMITER_RATIO,
+  AUDIO_LIMITER_RELEASE_SECONDS,
+  AUDIO_LIMITER_THRESHOLD_DB,
+  AUDIO_MASTER_GAIN,
+  AUDIO_POLYPHONY,
+  AUDIO_REVERB_DECAY_TAU_SECONDS,
+  AUDIO_REVERB_DURATION_SECONDS,
+  AUDIO_REVERB_EARLY_TAPS,
+  AUDIO_REVERB_IR_PEAK,
+  AUDIO_REVERB_SEED,
+  AUDIO_REVERB_SEND,
+  AUDIO_REVERB_WET,
+  AUDIO_VOICE_FADE_SECONDS,
+} from '../config/feel'
 
 export interface PluckEvent {
   noteIndex: number
@@ -41,90 +51,50 @@ export interface PluckEvent {
   timestamp: number
 }
 
-/**
- * Generate a procedural reverb impulse response: exponentially decaying
- * noise with an early-reflections cluster and a smooth tail.
- */
-function generateReverbIR(
-  sampleRate: number,
-  durationSeconds: number,
-): Float32Array {
-  const numSamples = Math.floor(durationSeconds * sampleRate)
-  const ir = new Float32Array(numSamples)
+interface NoteRequest {
+  noteIndex: number
+  velocity: number
+  brightness: number
+  pan: number
+  stringId: string | undefined
+  delaySeconds: number
+}
 
-  // Exponential decay time constant (~0.4 s for a modest room)
-  const decayTau = 0.4
-  // Early reflections: first few discrete taps
-  const earlyTaps = [
-    { delay: 0.005, gain: 0.6 },
-    { delay: 0.012, gain: 0.4 },
-    { delay: 0.021, gain: 0.25 },
-    { delay: 0.033, gain: 0.15 },
-  ]
+type VoiceNode = AudioWorkletNode | AudioBufferSourceNode
 
-  const rng = () => Math.random() * 2 - 1
-
-  for (let i = 0; i < numSamples; i += 1) {
-    const t = i / sampleRate
-    const envelope = Math.exp(-t / decayTau)
-
-    let early = 0
-    for (const tap of earlyTaps) {
-      const tapIndex = Math.floor(tap.delay * sampleRate)
-      if (i === tapIndex) {
-        early += tap.gain * rng()
-      }
-    }
-
-    // Late reverberation: decaying noise
-    const late = envelope * rng() * 0.5
-
-    // Combine: direct-ish early reflections + late tail, with overall envelope
-    ir[i] = (early + late) * envelope
-  }
-
-  // Normalize IR peak to avoid clipping in the convolver
-  let peak = 0
-  for (let i = 0; i < numSamples; i += 1) {
-    const abs = Math.abs(ir[i]!)
-    if (abs > peak) peak = abs
-  }
-  if (peak > 0) {
-    const scale = 0.5 / peak
-    for (let i = 0; i < numSamples; i += 1) {
-      ir[i]! *= scale
-    }
-  }
-
-  return ir
+interface ActiveVoice {
+  id: number
+  noteIndex: number
+  stringId: string | undefined
+  kind: 'worklet' | 'buffer'
+  node: VoiceNode
+  gain: GainNode | null
+  fading: boolean
 }
 
 export class AudioEngine {
   private readonly audioContext: AudioContext
   private readonly sumBus: GainNode
-  private readonly compressor: DynamicsCompressorNode
+  private readonly limiter: DynamicsCompressorNode
   private readonly masterGain: GainNode
   private readonly convolver: ConvolverNode
   private readonly reverbSend: GainNode
   private readonly reverbWet: GainNode
   private readonly dryGain: GainNode
 
-  // Voice management
-  private readonly voices = new Map<
-    number,
-    { node: AudioBufferSourceNode | AudioWorkletNode; noteIndex: number }
-  >()
+  private readonly voices = new Map<number, ActiveVoice>()
+  private notes: ReadonlyArray<NoteInfo> = NOTES
   private voiceCounter = 0
   private workletReady = false
+  private workletAttempted = false
   private useWorklet = false
+  private readyPromise: Promise<void> | null = null
+  private pendingNotes: NoteRequest[] = []
 
-  // Pre-rendered buffers (fallback mode)
-  private readonly noteBuffers = new Map<number, AudioBuffer>()
-
-  // Mute state
   private muted = false
+  private audioDestination: MediaStreamAudioDestinationNode | null = null
 
-  constructor() {
+  constructor(sampleRateOverride?: number) {
     let AudioContextCtor: typeof AudioContext | undefined
     if (typeof window !== 'undefined') {
       AudioContextCtor =
@@ -137,65 +107,100 @@ export class AudioEngine {
     }
 
     try {
-      this.audioContext = new AudioContextCtor({ sampleRate: SAMPLE_RATE })
+      this.audioContext = new AudioContextCtor({
+        sampleRate: sampleRateOverride ?? AUDIO_CONTEXT_SAMPLE_RATE,
+        latencyHint: 'interactive',
+      })
     } catch {
-      // Some browsers reject the sampleRate option — fall back to default.
-      this.audioContext = new AudioContextCtor()
+      try {
+        this.audioContext = new AudioContextCtor({ latencyHint: 'interactive' })
+      } catch {
+        this.audioContext = new AudioContextCtor()
+      }
     }
-    // Always render/schedule at the context's ACTUAL rate so pitch is correct
-    // even when the requested rate was ignored.
     const sr = this.audioContext.sampleRate
 
     // --- Build audio graph -----------------------------------------------
     this.dryGain = this.audioContext.createGain()
-    this.dryGain.gain.value = DRY_GAIN
+    this.dryGain.gain.value = AUDIO_DRY_GAIN
 
     this.reverbSend = this.audioContext.createGain()
-    this.reverbSend.gain.value = REVERB_SEND
+    this.reverbSend.gain.value = AUDIO_REVERB_SEND
 
     this.convolver = this.audioContext.createConvolver()
-    const irData = generateReverbIR(sr, REVERB_DURATION_SECONDS) as Float32Array<ArrayBuffer>
-    const irBuffer = this.audioContext.createBuffer(
-      1,
-      irData.length,
-      sr,
-    )
-    irBuffer.copyToChannel(irData, 0)
-    this.convolver.buffer = irBuffer
+    this.rebuildReverb()
 
     this.reverbWet = this.audioContext.createGain()
-    this.reverbWet.gain.value = REVERB_WET
+    this.reverbWet.gain.value = AUDIO_REVERB_WET
 
     this.sumBus = this.audioContext.createGain()
     this.sumBus.gain.value = 1.0
 
-    this.compressor = this.audioContext.createDynamicsCompressor()
-    this.compressor.threshold.value = COMPRESSOR_THRESHOLD
-    this.compressor.knee.value = COMPRESSOR_KNEE
-    this.compressor.ratio.value = COMPRESSOR_RATIO
-    this.compressor.attack.value = COMPRESSOR_ATTACK
-    this.compressor.release.value = COMPRESSOR_RELEASE
+    // Gentle limiter: only peaks above the threshold are reduced.
+    this.limiter = this.audioContext.createDynamicsCompressor()
+    this.limiter.threshold.value = AUDIO_LIMITER_THRESHOLD_DB
+    this.limiter.knee.value = AUDIO_LIMITER_KNEE_DB
+    this.limiter.ratio.value = AUDIO_LIMITER_RATIO
+    this.limiter.attack.value = AUDIO_LIMITER_ATTACK_SECONDS
+    this.limiter.release.value = AUDIO_LIMITER_RELEASE_SECONDS
 
     this.masterGain = this.audioContext.createGain()
-    this.masterGain.gain.value = MASTER_GAIN
+    this.masterGain.gain.value = AUDIO_MASTER_GAIN
 
-    // Wire: voice bus splits to dry and reverb paths
-    // (voice nodes connect to dryGain and reverbSend individually on play)
     this.dryGain.connect(this.sumBus)
     this.reverbSend.connect(this.convolver)
     this.convolver.connect(this.reverbWet)
     this.reverbWet.connect(this.sumBus)
-    this.sumBus.connect(this.compressor)
-    this.compressor.connect(this.masterGain)
+    this.sumBus.connect(this.limiter)
+    this.limiter.connect(this.masterGain)
     this.masterGain.connect(this.audioContext.destination)
-
-    // Pre-render buffers for all 24 notes (fallback mode)
-    this.preRenderBuffers()
   }
 
-  /** Whether the audio context is currently suspended (e.g. before first user gesture). */
+  /** Whether the audio context is suspended (e.g. before first user gesture). */
   get isSuspended(): boolean {
     return this.audioContext.state === 'suspended'
+  }
+
+  /** Output latency reported by the AudioContext, in milliseconds. */
+  get baseLatencyMs(): number {
+    const value = this.audioContext.baseLatency
+    return Number.isFinite(value) ? value * 1000 : 0
+  }
+
+  /** Device output latency reported by the AudioContext, in milliseconds. */
+  get outputLatencyMs(): number {
+    const value = this.audioContext.outputLatency
+    return Number.isFinite(value) ? value * 1000 : 0
+  }
+
+  /** Rebuild the procedural reverb impulse from the current live values. */
+  private rebuildReverb(): void {
+    const sr = this.audioContext.sampleRate
+    const ir = generateReverbIR(sr, {
+      durationSeconds: AUDIO_REVERB_DURATION_SECONDS,
+      decayTauSeconds: AUDIO_REVERB_DECAY_TAU_SECONDS,
+      earlyTaps: AUDIO_REVERB_EARLY_TAPS,
+      peak: AUDIO_REVERB_IR_PEAK,
+      seed: AUDIO_REVERB_SEED,
+    })
+    const irBuffer = this.audioContext.createBuffer(2, ir.left.length, sr)
+    irBuffer.copyToChannel(ir.left as Float32Array<ArrayBuffer>, 0)
+    irBuffer.copyToChannel(ir.right as Float32Array<ArrayBuffer>, 1)
+    this.convolver.buffer = irBuffer
+  }
+
+  /** Apply a changed live tunable to the running audio graph. */
+  applyFeelChange(key: string): void {
+    this.dryGain.gain.value = AUDIO_DRY_GAIN
+    this.reverbSend.gain.value = AUDIO_REVERB_SEND
+    this.reverbWet.gain.value = AUDIO_REVERB_WET
+    this.masterGain.gain.value = AUDIO_MASTER_GAIN
+    this.limiter.threshold.value = AUDIO_LIMITER_THRESHOLD_DB
+    this.limiter.knee.value = AUDIO_LIMITER_KNEE_DB
+    this.limiter.ratio.value = AUDIO_LIMITER_RATIO
+    this.limiter.attack.value = AUDIO_LIMITER_ATTACK_SECONDS
+    this.limiter.release.value = AUDIO_LIMITER_RELEASE_SECONDS
+    if (key.startsWith('AUDIO_REVERB_')) this.rebuildReverb()
   }
 
   /** Whether audio is muted. */
@@ -203,200 +208,363 @@ export class AudioEngine {
     return this.muted
   }
 
-  /** Resume the audio context (must be called from a user gesture). */
-  async resume(): Promise<void> {
+  /** Which voice path is active after resume completes. */
+  get audioPath(): 'loading' | 'worklet' | 'fallback' {
+    if (!this.workletReady) return 'loading'
+    return this.useWorklet ? 'worklet' : 'fallback'
+  }
+
+  /**
+   * Resume the context and load the worklet. Must be called from a user
+   * gesture. A later call retries if an earlier resume failed.
+   */
+  resume(): Promise<void> {
+    if (this.readyPromise) {
+      return this.readyPromise.then(async () => {
+        if (this.audioContext.state === 'suspended' || !this.workletReady) {
+          return this.resumeFresh()
+        }
+      })
+    }
+    return this.resumeFresh()
+  }
+
+  private resumeFresh(): Promise<void> {
+    const pending = this.prepare().catch((error: unknown) => {
+      this.readyPromise = null
+      throw error
+    })
+    this.readyPromise = pending
+    return pending
+  }
+
+  private async prepare(): Promise<void> {
     if (this.audioContext.state === 'suspended') {
       await this.audioContext.resume()
     }
-    if (!this.useWorklet && !this.workletReady) {
+    if (!this.workletAttempted) {
       await this.tryInitWorklet()
     }
+    this.flushPending()
   }
 
-  /** Try to initialize the AudioWorkletProcessor. Falls back silently if it fails. */
+  /** Load the AudioWorklet from a static asset URL; fall back on failure. */
   private async tryInitWorklet(): Promise<void> {
+    this.workletAttempted = true
+    const workletUrl = import.meta.env.DEV
+      ? '/src/audio/karplus-processor.js'
+      : '/audio/karplus-processor.js'
     try {
-      // Vite resolves import.meta.url and copies karplus-processor.js into the
-      // dist/assets directory with a hashed name, so this works in both dev
-      // and production builds.
-      const workletUrl = new URL('./karplus-processor.js', import.meta.url).href
       await this.audioContext.audioWorklet.addModule(workletUrl)
       this.useWorklet = true
-      this.workletReady = true
-    } catch {
+      console.log(`[HoloHarp] AudioWorklet ready: ${workletUrl}`)
+    } catch (error) {
       this.useWorklet = false
-      this.workletReady = true
-    }
-  }
-
-  /** Pre-render Karplus-Strong buffers for every scale note (fallback mode). */
-  private preRenderBuffers(): void {
-    const duration = 2.0 // seconds per note buffer
-    const sr = this.audioContext.sampleRate
-    for (let i = 0; i < NOTES.length; i += 1) {
-      const note = NOTES[i]!
-      const buffer = renderKarplusStrong(note.freq, {
-        sampleRate: sr,
-        duration,
-        velocity: 1.0,
-        brightness: 1.0,
-      })
-      const audioBuffer = this.audioContext.createBuffer(
-        1,
-        buffer.length,
-        sr,
+      console.warn(
+        '[HoloHarp] AudioWorklet failed; using shared-core buffer fallback',
+        error,
       )
-      audioBuffer.copyToChannel(buffer as Float32Array<ArrayBuffer>, 0)
-      this.noteBuffers.set(i, audioBuffer)
+    }
+    this.workletReady = true
+  }
+
+  private flushPending(): void {
+    if (!this.workletReady || this.pendingNotes.length === 0) return
+    if (this.audioContext.state !== 'running') return
+    const queued = this.pendingNotes
+    this.pendingNotes = []
+    for (const request of queued) {
+      if (!this.muted) this.startVoice(request)
     }
   }
 
-  /** Steal the oldest voice if we're at capacity. */
-  private stealVoice(): void {
-    if (this.voices.size < MAX_VOICES) return
-    const oldestEntry = this.voices.keys().next()
-    const oldestId = oldestEntry.value
-    if (oldestId === undefined) return
-    const oldest = this.voices.get(oldestId)
-    if (oldest) {
-      if ('stop' in oldest.node) {
-        oldest.node.stop()
-      } else if (oldest.node instanceof AudioWorkletNode) {
-        oldest.node.port.postMessage({ type: 'noteOff', voiceId: oldestId })
-      }
-      oldest.node.disconnect()
-      this.voices.delete(oldestId)
+  private activeVoiceCountInternal(): number {
+    let count = 0
+    for (const voice of this.voices.values()) {
+      if (!voice.fading) count += 1
     }
+    return count
+  }
+
+  /** Fade one voice out and mark it fading so it is cleaned up on voiceDone. */
+  private fadeVoice(voice: ActiveVoice, fadeSeconds: number): void {
+    if (voice.fading) return
+    voice.fading = true
+    if (voice.kind === 'worklet') {
+      const node = voice.node as AudioWorkletNode
+      try {
+        node.port.postMessage({
+          type: 'noteOff',
+          voiceId: voice.id,
+          fadeSeconds,
+        })
+      } catch {
+        // Node already stopped — cleanup below still runs.
+      }
+      return
+    }
+    const source = voice.node as AudioBufferSourceNode
+    const gain = voice.gain
+    const now = this.audioContext.currentTime
+    try {
+      if (gain) {
+        const param = gain.gain
+        param.cancelScheduledValues(now)
+        param.setValueAtTime(param.value, now)
+        param.linearRampToValueAtTime(0, now + fadeSeconds)
+      }
+      source.stop(now + fadeSeconds + 0.002)
+    } catch {
+      // Already stopped — ignore.
+    }
+  }
+
+  /** Fade the oldest active voice when the polyphony cap is reached. */
+  private stealVoice(): void {
+    if (this.activeVoiceCountInternal() < AUDIO_POLYPHONY) return
+    for (const [, voice] of this.voices) {
+      if (!voice.fading) {
+        this.fadeVoice(voice, AUDIO_VOICE_FADE_SECONDS)
+        return
+      }
+    }
+  }
+
+  /** Replace the note table used for subsequent plucks. */
+  setNotes(notes: ReadonlyArray<NoteInfo>): void {
+    this.notes = notes
   }
 
   /**
    * Play a plucked note.
-   * @param noteIndex - Index into NOTES (0..23)
+   * @param noteIndex - Index into the current scale notes
    * @param velocity - Pluck velocity 0..1
    * @param brightness - Brightness 0.6..1.5
    * @param pan - Stereo pan -1 (left) to 1 (right)
+   * @param stringId - Optional string id; re-plucking the same string damps
+   *                   its previous voice instead of stacking a second voice.
+   * @param delaySeconds - Optional delay in seconds before the voice starts
+   *                        (used to stagger strummed strings by crossing time).
    */
-  playNote(noteIndex: number, velocity: number, brightness: number, pan: number): void {
+  playNote(
+    noteIndex: number,
+    velocity: number,
+    brightness: number,
+    pan: number,
+    stringId?: string,
+    delaySeconds = 0,
+  ): void {
     if (this.muted) return
-    if (noteIndex < 0 || noteIndex >= NOTES.length) return
+    if (noteIndex < 0 || noteIndex >= this.notes.length) return
 
-    const now = this.audioContext.currentTime
-    const note = NOTES[noteIndex]!
+    const request: NoteRequest = {
+      noteIndex,
+      velocity,
+      brightness,
+      pan,
+      stringId,
+      delaySeconds: Math.max(0, Number.isFinite(delaySeconds) ? delaySeconds : 0),
+    }
 
-    // Clamp velocity and brightness
-    const vel = Math.max(0, Math.min(1, velocity))
-    const bri = Math.max(0.6, Math.min(1.5, brightness))
-    const p = Math.max(-1, Math.min(1, pan))
+    if (!this.workletReady || this.audioContext.state !== 'running') {
+      if (this.pendingNotes.length < AUDIO_POLYPHONY) {
+        this.pendingNotes.push(request)
+      }
+      if (this.audioContext.state === 'suspended' || !this.readyPromise) {
+        void this.resume().catch(() => {
+          // Keep queued notes; the next user gesture retries resume.
+        })
+      }
+      return
+    }
 
-    // Steal oldest voice if at capacity
+    if (this.pendingNotes.length > 0) this.flushPending()
+    this.startVoice(request)
+  }
+
+  private startVoice(request: NoteRequest): void {
+    const note = this.notes[request.noteIndex]!
+    const velocity = Math.max(0, Math.min(1, request.velocity))
+    const brightness = Math.max(
+      AUDIO_CONFIG.brightnessMin,
+      Math.min(AUDIO_CONFIG.brightnessMax, request.brightness),
+    )
+    const pan = Math.max(-1, Math.min(1, request.pan))
+
+    // Re-plucking the same string: damp its previous voice first.
+    if (request.stringId !== undefined) {
+      for (const voice of this.voices.values()) {
+        if (voice.stringId === request.stringId && !voice.fading) {
+          this.fadeVoice(voice, AUDIO_VOICE_FADE_SECONDS)
+        }
+      }
+    }
+
     this.stealVoice()
-
     const voiceId = this.voiceCounter += 1
 
     if (this.useWorklet && this.workletReady) {
-      // --- AudioWorkletProcessor path -------------------------------------
-      const workletNode = new AudioWorkletNode(
-        this.audioContext,
-        'karplus-processor',
-        { numberOfOutputs: 1, outputChannelCount: [2] },
-      )
-
-      // Connect worklet → dry gain → sum bus
-      workletNode.connect(this.dryGain)
-      // Connect worklet → reverb send → convolver → wet → sum bus
-      workletNode.connect(this.reverbSend)
-
-      // Send note-on message to the processor
-      workletNode.port.postMessage({
-        type: 'noteOn',
-        voiceId,
-        frequency: note.freq,
-        velocity: vel,
-        brightness: bri,
-        pan: p,
-      })
-
-      // The processor reports when its voice decays below audibility — drop
-      // the node from the voice map so activeVoiceCount stays accurate and
-      // dead nodes don't accumulate until voice-stealing.
-      workletNode.port.onmessage = (event: MessageEvent) => {
-        const data = event.data as { type?: string; voiceId?: number } | undefined
-        if (data?.type === 'voiceDone' && data.voiceId === voiceId) {
-          this.voices.delete(voiceId)
-          try {
-            workletNode.disconnect()
-          } catch {
-            // Already disconnected — ignore.
-          }
-        }
-      }
-
-      this.voices.set(voiceId, { node: workletNode, noteIndex })
+      this.startWorkletVoice(voiceId, request, note.freq, velocity, brightness, pan)
     } else {
-      // --- AudioBufferSourceNode fallback path ----------------------------
-      const buffer = this.noteBuffers.get(noteIndex)
-      if (!buffer) return
-
-      const source = this.audioContext.createBufferSource()
-      source.buffer = buffer
-
-      // Per-voice gain so pluck velocity is audible (buffers render at full
-      // velocity; sqrt gives a natural loudness curve).
-      const voiceGain = this.audioContext.createGain()
-      voiceGain.gain.value = Math.sqrt(Math.max(0.05, vel))
-
-      // Connect source -> voice gain -> dry gain -> sum bus
-      source.connect(voiceGain)
-      voiceGain.connect(this.dryGain)
-      // Connect source -> voice gain -> reverb send -> convolver -> wet -> sum bus
-      voiceGain.connect(this.reverbSend)
-
-      source.start(now)
-
-      this.voices.set(voiceId, { node: source, noteIndex })
-
-      // Clean up when buffer finishes
-      source.onended = () => {
-        this.voices.delete(voiceId)
-      }
+      this.startBufferVoice(voiceId, request, note.freq, velocity, brightness, pan)
     }
   }
 
-  /** Stop all voices immediately. */
-  stopAllVoices(): void {
-    let sentClear = false
-    for (const [voiceId, voice] of this.voices) {
+  private startWorkletVoice(
+    voiceId: number,
+    request: NoteRequest,
+    frequency: number,
+    velocity: number,
+    brightness: number,
+    pan: number,
+  ): void {
+    const params: VoiceParams = createVoiceParams({
+      frequency,
+      sampleRate: this.audioContext.sampleRate,
+      velocity,
+      brightness,
+      config: AUDIO_CONFIG,
+      seed: Math.floor(Math.random() * 0xffffffff) >>> 0,
+    })
+    const node = new AudioWorkletNode(this.audioContext, 'karplus-processor', {
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    })
+    node.connect(this.dryGain)
+    node.connect(this.reverbSend)
+
+    node.port.onmessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; voiceId?: number } | undefined
+      if (data?.type === 'voiceDone' && data.voiceId === voiceId) {
+        const current = this.voices.get(voiceId)
+        if (current?.node === node) this.voices.delete(voiceId)
+        try {
+          node.disconnect()
+        } catch {
+          // Already disconnected — ignore.
+        }
+      }
+    }
+
+    node.port.postMessage({
+      type: 'noteOn',
+      voiceId,
+      params,
+      pan,
+      startTime: this.audioContext.currentTime + request.delaySeconds,
+    })
+
+    this.voices.set(voiceId, {
+      id: voiceId,
+      noteIndex: request.noteIndex,
+      stringId: request.stringId,
+      kind: 'worklet',
+      node,
+      gain: null,
+      fading: false,
+    })
+  }
+
+  private startBufferVoice(
+    voiceId: number,
+    request: NoteRequest,
+    frequency: number,
+    velocity: number,
+    brightness: number,
+    pan: number,
+  ): void {
+    const sr = this.audioContext.sampleRate
+    const rendered = renderVoiceStereo(frequency, {
+      sampleRate: sr,
+      velocity,
+      brightness,
+      pan,
+      seed: Math.floor(Math.random() * 0xffffffff) >>> 0,
+      config: AUDIO_CONFIG,
+    })
+    const audioBuffer = this.audioContext.createBuffer(
+      2,
+      rendered.left.length,
+      sr,
+    )
+    audioBuffer.copyToChannel(rendered.left as Float32Array<ArrayBuffer>, 0)
+    audioBuffer.copyToChannel(rendered.right as Float32Array<ArrayBuffer>, 1)
+
+    const source = this.audioContext.createBufferSource()
+    source.buffer = audioBuffer
+    const voiceGain = this.audioContext.createGain()
+    voiceGain.gain.value = 1
+    source.connect(voiceGain)
+    voiceGain.connect(this.dryGain)
+    voiceGain.connect(this.reverbSend)
+
+    source.onended = () => {
+      const current = this.voices.get(voiceId)
+      if (current?.node === source) this.voices.delete(voiceId)
       try {
-        if ('stop' in voice.node) {
-          voice.node.stop()
-        } else if (voice.node instanceof AudioWorkletNode) {
-          voice.node.port.postMessage({ type: 'noteOff', voiceId })
-          if (!sentClear) {
-            voice.node.port.postMessage({ type: 'clear' })
-            sentClear = true
-          }
+        source.disconnect()
+        voiceGain.disconnect()
+      } catch {
+        // Already disconnected — ignore.
+      }
+    }
+
+    this.voices.set(voiceId, {
+      id: voiceId,
+      noteIndex: request.noteIndex,
+      stringId: request.stringId,
+      kind: 'buffer',
+      node: source,
+      gain: voiceGain,
+      fading: false,
+    })
+    source.start(this.audioContext.currentTime + request.delaySeconds)
+  }
+
+  /** Fade all voices out over the given time (used by mute). */
+  private fadeAllVoices(fadeSeconds: number): void {
+    for (const voice of this.voices.values()) {
+      this.fadeVoice(voice, fadeSeconds)
+    }
+  }
+
+  /** Stop and disconnect all voices immediately. */
+  stopAllVoices(): void {
+    for (const [, voice] of this.voices) {
+      try {
+        if (voice.kind === 'worklet') {
+          const node = voice.node as AudioWorkletNode
+          node.port.postMessage({ type: 'clear' })
+          node.disconnect()
+        } else {
+          const source = voice.node as AudioBufferSourceNode
+          source.stop()
+          source.disconnect()
+          voice.gain?.disconnect()
         }
       } catch {
         // Ignore errors on already-stopped nodes
       }
-      voice.node.disconnect()
     }
     this.voices.clear()
+    this.pendingNotes = []
   }
 
   /** Suspend the audio context (e.g. when leaving the instrument view). */
   async suspend(): Promise<void> {
     this.stopAllVoices()
+    this.readyPromise = null
     if (this.audioContext.state === 'running') {
       await this.audioContext.suspend()
     }
   }
 
-  /** Mute or unmute audio output. */
+  /** Mute or unmute audio output. Muting fades voices out to avoid clicks. */
   setMuted(muted: boolean): void {
     this.muted = muted
     if (muted) {
-      this.stopAllVoices()
+      this.pendingNotes = []
+      this.fadeAllVoices(AUDIO_VOICE_FADE_SECONDS)
     }
   }
 
@@ -411,7 +579,6 @@ export class AudioEngine {
   }
 
   /** Create/return a MediaStreamAudioDestinationNode for recording. */
-  private audioDestination: MediaStreamAudioDestinationNode | null = null
   get audioDestinationStream(): MediaStream {
     if (!this.audioDestination) {
       this.audioDestination = this.audioContext.createMediaStreamDestination()
@@ -420,14 +587,15 @@ export class AudioEngine {
     return this.audioDestination.stream
   }
 
-  /** Get the number of currently active voices. */
+  /** Get the number of currently active (non-fading) voices. */
   get activeVoiceCount(): number {
-    return this.voices.size
+    return this.activeVoiceCountInternal()
   }
 
   /** Dispose of the audio engine and release resources. */
   dispose(): void {
     this.stopAllVoices()
+    this.readyPromise = null
     if (this.audioContext.state !== 'closed') {
       this.audioContext.close()
     }

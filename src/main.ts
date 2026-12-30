@@ -1,7 +1,13 @@
 import { startCamera, stopCamera } from './camera';
 import { createCoverFitMapping } from './tracking/coordinateMapper';
 import { HandTracker } from './tracking/handTracker';
-import { NOTES } from './audio/scale';
+import {
+  DEFAULT_SCALE_ID,
+  getNotesForScale,
+  getScaleDefinition,
+  type NoteInfo,
+  type ScaleId,
+} from './audio/scale';
 import { getAudioEngine } from './audio/audioEngine';
 import { StringCreationEngine } from './gestures/stringCreation';
 import { Renderer } from './render/renderer';
@@ -9,6 +15,9 @@ import { setCameraBrightness, drawCameraFrame, setCameraGradeLite } from './rend
 import { HUD } from './ui/hud';
 import { ScaleStrip } from './ui/scaleStrip';
 import { Onboarding } from './ui/onboarding';
+import { LiveHint } from './ui/liveHint';
+import { handTrackingStatus } from './tracking/handStatus';
+import type { HarpInsets } from './state/harpLayout';
 import { Controls } from './ui/controls';
 import { formatPluckEvent, formatStringCreatedEvent, formatPinchEvent } from './render/telemetry';
 import { THEMES, loadTheme, saveTheme, cycleTheme, themeColors, type Theme } from './ui/theme';
@@ -16,6 +25,18 @@ import { PerfGuard, guardVisibility, isVisibilityPaused, setVisibilityResume } f
 import { ClipRecorder } from './ui/recorder';
 import { DemoMode } from './ui/demoMode';
 import { Landing, type LandingCallbacks } from './landing/landing';
+import {
+  AUDIO_COMMIT_NOTE_BRIGHTNESS,
+  AUDIO_COMMIT_NOTE_VOLUME,
+  AUDIO_PREVIEW_TICK_BRIGHTNESS,
+  AUDIO_PREVIEW_TICK_VOLUME,
+  DETECTION_INTERVAL_DESKTOP_LOW_MS,
+  DETECTION_INTERVAL_MOBILE_LOW_MS,
+  DETECTION_INTERVAL_MOBILE_MS,
+  PINCH_OFF_RATIO,
+  PINCH_ON_RATIO,
+} from './config/feel';
+import { FeelPanel } from './ui/feelPanel';
 import './styles/theme.css';
 import './styles/ui.css';
 import './styles/landing.css';
@@ -44,10 +65,12 @@ const APP_HTML = `
 
 <div class="bottom">
   <div id="live-tracking" class="live-tracking" aria-label="Live tracking events"></div>
-  <div id="scale-strip" class="scale-strip" aria-label="24-note scale strip"></div>
+  <div id="scale-strip" class="scale-strip" aria-label="Scale strip"></div>
   <div id="dock" class="dock" aria-label="Controls"></div>
 </div>
 
+<div id="live-hint" class="live-hint" role="status" aria-live="polite" hidden></div>
+<div id="hand-status" class="hand-status" role="status" aria-live="polite" hidden></div>
 <div id="onboarding-container"></div>
 <div id="error-banner" class="error-banner" role="alert" hidden></div>
 `;
@@ -72,9 +95,14 @@ let lastEvent = ''
 // Audio engine (lazily initialized on first user gesture).
 let audioEngine: ReturnType<typeof getAudioEngine> | null = null
 
+// Selected scale and its note table (default: C major pentatonic, C3..C6).
+let currentScaleId: ScaleId = DEFAULT_SCALE_ID
+let currentNotes: ReadonlyArray<NoteInfo> = getNotesForScale(currentScaleId)
+
 function ensureAudioEngine(): ReturnType<typeof getAudioEngine> {
   if (!audioEngine) {
     audioEngine = getAudioEngine()
+    audioEngine.setNotes(currentNotes)
   }
   return audioEngine
 }
@@ -84,6 +112,25 @@ async function initAudio(): Promise<void> {
   const eng = ensureAudioEngine()
   await eng.resume()
   hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
+}
+
+/** Play a soft note (stretch preview tick or new-string commit). */
+function playSoftTone(
+  noteIndex: number,
+  volume: number,
+  brightness: number,
+  pan: number,
+  stringId: string,
+): void {
+  try {
+    const eng = ensureAudioEngine()
+    if (eng.isSuspended) {
+      void eng.resume()
+    }
+    eng.playNote(noteIndex, volume, brightness, pan, stringId)
+  } catch {
+    // Audio may not be ready yet.
+  }
 }
 
 // Canvas & video refs
@@ -108,6 +155,17 @@ function baseDprCap(): number {
   return isMobileScreen ? 1.5 : 2
 }
 
+/** Detection throttle for the current viewport + quality tier (live feel values). */
+function currentDetectionIntervalMs(): number {
+  return isMobileScreen
+    ? perfQualityLow
+      ? DETECTION_INTERVAL_MOBILE_LOW_MS
+      : DETECTION_INTERVAL_MOBILE_MS
+    : perfQualityLow
+      ? DETECTION_INTERVAL_DESKTOP_LOW_MS
+      : 0
+}
+
 function refreshViewportFlags(): void {
   isMobileScreen = window.innerWidth < 768
   dprCap = perfQualityLow ? 1 : baseDprCap()
@@ -118,11 +176,15 @@ let hud: HUD | null = null
 let scaleStrip: ScaleStrip | null = null
 let controls: Controls | null = null
 let onboarding: Onboarding | null = null
+let liveHint: LiveHint | null = null
+let handStatusEl: HTMLElement | null = null
+let lastHandStatusMessage = ''
 
 // Phase 6 modules
 let perfGuard: PerfGuard | null = null
 let recorder: ClipRecorder | null = null
 let demoMode: DemoMode | null = null
+let feelPanel: FeelPanel | null = null
 let isRecording = false
 
 // Runtime state for HUD instrumentation
@@ -227,13 +289,11 @@ function enableDemoMode(): void {
     onEnabled: () => {
       // Recording needs camera + audio, hide the record button in demo mode.
       controls?.setRecordVisible(false)
-      // Strings must never leak between camera and demo modes.
-      engine?.clearStrings()
-      renderer?.clearEffects()
-      hud?.setStringsCount(0)
+      // Demo mode starts with the same ready-tuned harp, not an empty canvas.
+      resetHarpToDefault()
       hud?.addEvent({
         type: 'pluck',
-        text: 'demo mode → drag two fingers to create a string, keys 1-8 to play',
+        text: 'demo mode → sweep across the harp, drag two fingers to create a string',
         now: performance.now(),
       })
     },
@@ -258,11 +318,13 @@ async function playDemoNote(noteIndex: number): Promise<void> {
     if (eng.isSuspended) {
       void eng.resume()
     }
+    const note = currentNotes[noteIndex]
+    if (!note) return
     eng.playNote(noteIndex, 1.0, 1.0, 0)
     scaleStrip?.setActive(noteIndex)
     hud?.addEvent({
       type: 'pluck',
-      text: `key  →  play ${NOTES[noteIndex]!.name}`,
+      text: `key  →  play ${note.name}`,
       now: performance.now(),
     })
   } catch {
@@ -270,31 +332,21 @@ async function playDemoNote(noteIndex: number): Promise<void> {
   }
 }
 
-// Render loop liveness: requestVideoFrameCallback cannot be cancelled, so a
-// pending callback can fire after stopApp(). appRunning + a per-session epoch
-// make stale loops die instead of resurrecting on the landing page.
+// Render loop liveness: appRunning + a per-session epoch make stale loop
+// callbacks die instead of resurrecting rendering on the landing page.
 let appRunning = false
 let loopEpoch = 0
 
-// Render loop scheduler: requestVideoFrameCallback (video-synced) with rAF
-// fallback. Demo mode has no video feed — rvfc would never fire — so it
-// always uses rAF there.
+// Render loop scheduler: always requestAnimationFrame, so rendering runs at
+// display rate. Hand detection runs only on new decoded video frames (Renderer
+// checks video.currentTime), so camera rate never limits the render loop.
 let scheduled = false
 let animationFrameId = 0
 
 function schedule(step: (now: number) => void): void {
   if (scheduled) return
   scheduled = true
-  const useRaf = demoMode?.getEnabled() === true
-  const videoElement = video as HTMLVideoElement & {
-    requestVideoFrameCallback?: (cb: FrameRequestCallback) => number
-  }
-  const rvfc = videoElement.requestVideoFrameCallback
-  if (!useRaf && typeof rvfc === 'function') {
-    videoElement.requestVideoFrameCallback(step)
-  } else {
-    animationFrameId = window.requestAnimationFrame(step)
-  }
+  animationFrameId = window.requestAnimationFrame(step)
 }
 
 function cancelScheduled(): void {
@@ -317,8 +369,48 @@ function applySize(): void {
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   // Keep the gesture engine's normalized length→pitch mapping in sync with
-  // the new backing size (rotation / window resize changes it).
+  // the new backing size (rotation / window resize changes it). Harp strings
+  // reflow to the new portrait/landscape safe area.
   engine?.setCanvasSize(canvas.width, canvas.height)
+}
+
+/** Measure visible bars around the canvas so harp strings stay clear of them. */
+function measureHarpInsets(): HarpInsets {
+  const rect = canvas.getBoundingClientRect()
+  const topBar = document.querySelector<HTMLElement>('.top-bar')
+  const bottom = document.querySelector<HTMLElement>('.bottom')
+  const topRect = topBar?.getBoundingClientRect()
+  const bottomRect = bottom?.getBoundingClientRect()
+  const topPx = topRect && topRect.height > 0 ? Math.max(0, topRect.bottom - rect.top) : 56
+  const bottomPx =
+    bottomRect && bottomRect.height > 0 ? Math.max(0, rect.bottom - bottomRect.top) : 0
+  return { topPx: topPx + 8, bottomPx: bottomPx + 8, sidePx: 0 }
+}
+
+/** Replace strings with the ready-tuned harp and refresh effects/HUD count. */
+function resetHarpToDefault(): void {
+  if (!engine) return
+  engine.resetToHarp(measureHarpInsets())
+  renderer?.clearEffects()
+  hud?.setStringsCount(engine.stringCount)
+}
+
+/** Update the plain warning when hands are absent, too close, or cut off. */
+function updateHandStatus(): void {
+  if (!handStatusEl) return
+  let message = ''
+  if (tracker && !demoMode?.getEnabled()) {
+    const aspect =
+      video.videoWidth > 0 && video.videoHeight > 0
+        ? video.videoWidth / video.videoHeight
+        : canvas.width / Math.max(1, canvas.height)
+    const visibleHands = tracker.trackedHands.slice(0, tracker.count)
+    message = handTrackingStatus(visibleHands, aspect)?.message ?? ''
+  }
+  if (message === lastHandStatusMessage) return
+  lastHandStatusMessage = message
+  handStatusEl.textContent = message
+  handStatusEl.hidden = message === ''
 }
 
 /** Resume the audio context on first user gesture inside the app view.
@@ -380,6 +472,8 @@ export async function startApp(demo: boolean): Promise<void> {
   cameraState = 'starting'
   trackerState = 'not-ready'
   lastEvent = ''
+  currentScaleId = DEFAULT_SCALE_ID
+  currentNotes = getNotesForScale(currentScaleId)
   location.hash = '#app'
 
   // Tear down the landing page (stops the ambient preview).
@@ -408,23 +502,40 @@ export async function startApp(demo: boolean): Promise<void> {
   hud = new HUD(perfPill, liveTracking)
 
   const scaleStripEl = document.getElementById('scale-strip')!
-  scaleStrip = new ScaleStrip(scaleStripEl, { notes: NOTES, onNoteClick: (noteIndex) => {
+  scaleStrip = new ScaleStrip(scaleStripEl, { notes: currentNotes, onNoteClick: (noteIndex) => {
     try {
       const eng = ensureAudioEngine()
       if (eng.isSuspended) {
         void eng.resume()
       }
+      const note = currentNotes[noteIndex]
+      if (!note) return
       eng.playNote(noteIndex, 1.0, 1.0, 0)
       scaleStrip?.setActive(noteIndex)
       hud?.addEvent({
         type: 'pluck',
-        text: `tap  →  play ${NOTES[noteIndex]!.name}`,
+        text: `tap  →  play ${note.name}`,
         now: performance.now(),
       })
     } catch {
       // Audio not ready yet
     }
   }})
+
+  const applyScale = (scaleId: ScaleId): void => {
+    if (scaleId === currentScaleId) return
+    currentScaleId = scaleId
+    currentNotes = getNotesForScale(scaleId)
+    const retuned = engine?.setScale(scaleId) ?? 0
+    audioEngine?.setNotes(currentNotes)
+    scaleStrip?.setNotes(currentNotes)
+    const label = getScaleDefinition(scaleId).label
+    hud?.addEvent({
+      type: 'pluck',
+      text: `scale  →  ${label}${retuned > 0 ? ` (${retuned} string${retuned === 1 ? '' : 's'} retuned)` : ''}`,
+      now: performance.now(),
+    })
+  }
 
   const dockEl = document.getElementById('dock')!
   controls = new Controls(dockEl, {
@@ -456,6 +567,14 @@ export async function startApp(demo: boolean): Promise<void> {
       engine?.clearStrings()
       hud?.setStringsCount(0)
     },
+    onResetHarp: () => {
+      resetHarpToDefault()
+      hud?.addEvent({
+        type: 'stringCreated',
+        text: 'harp → reset to 8 strings',
+        now: performance.now(),
+      })
+    },
     onUndo: () => {
       engine?.undoLastString()
       hud?.setStringsCount(engine?.stringCount ?? 0)
@@ -475,6 +594,9 @@ export async function startApp(demo: boolean): Promise<void> {
       applyTheme(next)
     },
     onFullscreen: toggleFullscreen,
+    onScaleChange: (scaleId) => {
+      applyScale(scaleId)
+    },
     onRecord: () => {
       if (!audioEngine) {
         void initAudio()
@@ -531,6 +653,8 @@ export async function startApp(demo: boolean): Promise<void> {
       console.log('[HoloHarp] Onboarding skipped')
     },
   })
+  liveHint = new LiveHint(document.getElementById('live-hint')!)
+  handStatusEl = document.getElementById('hand-status')
 
   // Small-screen detection drives DPR caps, lite rendering, and mobile HUD.
   refreshViewportFlags()
@@ -665,9 +789,28 @@ export async function startApp(demo: boolean): Promise<void> {
   engine = new StringCreationEngine({
     canvasWidth: canvas.width,
     canvasHeight: canvas.height,
+    scaleId: currentScaleId,
+    onPreviewNote: function (event) {
+      // Soft preview tick only when the hysteresis preview note changes.
+      playSoftTone(
+        event.noteIndex,
+        AUDIO_PREVIEW_TICK_VOLUME,
+        AUDIO_PREVIEW_TICK_BRIGHTNESS,
+        event.pan,
+        '__preview__',
+      )
+    },
     onStringCreated: function (record) {
       hud?.setStringsCount(engine!.stringCount)
-      onboarding?.dismiss()
+      // Play the new note once, softly, on commit.
+      const midX = (record.p1.x + record.p2.x) / 2
+      playSoftTone(
+        record.noteIndex,
+        AUDIO_COMMIT_NOTE_VOLUME,
+        AUDIO_COMMIT_NOTE_BRIGHTNESS,
+        Math.max(-1, Math.min(1, midX * 2 - 1)),
+        record.id,
+      )
       hud?.addEvent({
         type: 'stringCreated',
         text: formatStringCreatedEvent(record.noteName),
@@ -676,14 +819,16 @@ export async function startApp(demo: boolean): Promise<void> {
     },
     onStringDeleted: function (id) {
       renderer?.retireEffect(id)
+      hud?.setStringsCount(engine?.stringCount ?? 0)
     },
     onCleared: function () {
       renderer?.clearEffects()
       hud?.setStringsCount(0)
     },
     onPluck: function (event) {
-      const noteName = NOTES[event.noteIndex]!.name
-      lastEvent = 'flick ' + Math.round(event.speedPxPerSec) + ' px/s -> play ' + noteName
+      liveHint?.dismiss()
+      const noteName = event.noteName
+      lastEvent = 'flick ' + Math.round(event.speedShortSidePerSec) + ' short-sides/s -> play ' + noteName
 
       // Resume AudioContext if suspended (mobile: first touch resumes it).
       try {
@@ -691,18 +836,25 @@ export async function startApp(demo: boolean): Promise<void> {
         if (eng.isSuspended) {
           void eng.resume()
         }
-        eng.playNote(event.noteIndex, event.volume, event.brightness, event.pan)
+        eng.playNote(
+          event.noteIndex,
+          event.volume,
+          event.brightness,
+          event.pan,
+          event.stringId,
+          event.delaySeconds,
+        )
       } catch {
         // Audio may not be initialized yet
       }
 
       // Trigger Phase 4 pluck effects on the rendered string.
-      renderer?.notePlucked(event.stringId, event.hitPoint, event.timestamp, event.speedPxPerSec)
+      renderer?.notePlucked(event.stringId, event.hitPoint, event.timestamp, event.speedShortSidePerSec)
 
       // Live tracking event + scale strip highlight.
       hud?.addEvent({
         type: 'pluck',
-        text: formatPluckEvent(event.speedPxPerSec, noteName),
+        text: formatPluckEvent(event.speedShortSidePerSec, noteName),
         now: event.timestamp,
       })
       scaleStrip?.setActive(event.noteIndex)
@@ -714,19 +866,21 @@ export async function startApp(demo: boolean): Promise<void> {
     if (hud) hud.update(snapshot, nowMs)
   })
   rendererReady = true
+  // Start every session with a ready-tuned harp (8 strings from the scale).
+  resetHarpToDefault()
 
   // Phase 6: performance guard — degrades particle cap / bloom res when FPS
   // drops below threshold (mobile: < 30 fps sustained for 1.5 s).
   perfGuard = new PerfGuard(isMobileScreen)
   perfGuard.setOnChange((q) => {
     const low = q === 'low'
+    perfQualityLow = low
     renderer?.setParticleCap(perfGuard!.getParticleCap())
     renderer?.setBloomDprFactor(perfGuard!.getBloomDprFactor())
     renderer?.setLiteMode?.(isMobileScreen || low)
     renderer?.setBloomEnabled?.(!(isMobileScreen || low))
-    renderer?.setDetectionIntervalMs?.(isMobileScreen ? (low ? 66 : 33) : low ? 33 : 0)
+    renderer?.setDetectionIntervalMs?.(currentDetectionIntervalMs())
     setCameraGradeLite(isMobileScreen || low)
-    perfQualityLow = low
     dprCap = low ? 1 : baseDprCap()
     applySize()
     hud?.addEvent({
@@ -739,11 +893,42 @@ export async function startApp(demo: boolean): Promise<void> {
   renderer.setBloomDprFactor(perfGuard.getBloomDprFactor())
   renderer.setLiteMode?.(isMobileScreen)
   renderer.setBloomEnabled?.(!isMobileScreen)
-  renderer.setDetectionIntervalMs?.(isMobileScreen ? 33 : 0)
+  renderer.setDetectionIntervalMs?.(currentDetectionIntervalMs())
   setCameraGradeLite(isMobileScreen)
 
   // Apply theme
   applyTheme(loadTheme())
+
+  // ?debug=1: live feel-tuning panel with end-to-end latency figures.
+  if (new URLSearchParams(window.location.search).get('debug') === '1') {
+    feelPanel = new FeelPanel(
+      app,
+      {
+        detectionMs: () => renderer?.getInferenceMs() ?? Number.NaN,
+        frameAgeMs: () =>
+          renderer?.getCameraFrameAgeMs(performance.now()) ?? Number.NaN,
+        audioBaseLatencyMs: () => audioEngine?.baseLatencyMs ?? null,
+        audioOutputLatencyMs: () => audioEngine?.outputLatencyMs ?? null,
+      },
+      (key) => {
+        try {
+          audioEngine?.applyFeelChange(key)
+        } catch {
+          // Audio graph may be mid-teardown — feel edits stay applied to feel.ts.
+        }
+        if (key === 'PINCH_ON_RATIO' || key === 'PINCH_OFF_RATIO') {
+          tracker?.setPinchThresholds(PINCH_ON_RATIO, PINCH_OFF_RATIO)
+        }
+        if (key.startsWith('DETECTION_INTERVAL')) {
+          renderer?.setDetectionIntervalMs?.(currentDetectionIntervalMs())
+        }
+        if (key.startsWith('PERF_QUALITY_PROFILES') && perfGuard) {
+          renderer?.setParticleCap(perfGuard.getParticleCap())
+          renderer?.setBloomDprFactor(perfGuard.getBloomDprFactor())
+        }
+      },
+    )
+  }
 
   // Exit / Home button: cleanly tear down the app and return to the landing page.
   document.getElementById('exit-btn')!.addEventListener('click', () => {
@@ -767,6 +952,7 @@ export async function startApp(demo: boolean): Promise<void> {
       schedule(step)
       return
     }
+    const workStartedAt = performance.now();
     // Phase 6: in demo mode, pump pointer-driven gesture input each frame.
     if (demoMode?.getEnabled()) {
       demoMode.tick(now)
@@ -776,8 +962,8 @@ export async function startApp(demo: boolean): Promise<void> {
       // Full pipeline: camera frame + tracking + strings + effects.
       renderer.render(now, lastEvent)
 
-      // Phase 6: feed measured FPS into the perf guard.
-      perfGuard?.tick(renderer.getFps(), now)
+      // Phase 6: feed measured frame work time (not frame rate) into the guard.
+      perfGuard?.tick(performance.now() - workStartedAt, now)
 
       // Update instrumentation-only HUD fields via the HUD class.
       if (hud) {
@@ -821,12 +1007,12 @@ export async function startApp(demo: boolean): Promise<void> {
         hud.setReadyState(video.readyState)
       }
     }
+    updateHandStatus()
     schedule(step)
   }
 
   // Phase 6 demo mode: pointer/touch + keyboard, no camera. Enable BEFORE the
-  // first schedule() so the render loop picks rAF — requestVideoFrameCallback
-  // never fires on a video element with no playing stream (demo mode).
+  // first schedule() so pointer listeners exist before the loop starts.
   if (demo) {
     enableDemoMode()
   }
@@ -844,8 +1030,8 @@ export async function startApp(demo: boolean): Promise<void> {
     if (appRunning) schedule(step)
   })
 
-  // Show onboarding if needed (after camera is active).
-  onboarding?.showIfNeeded()
+  // First-timers get one live hint; detailed help stays behind ? / Help.
+  liveHint?.showIfNeeded()
 
   // Initialize audio on first user gesture (browser requirement).
   // Mobile browsers resume on touchstart; desktop on click/keydown.
@@ -863,8 +1049,8 @@ export async function stopApp(): Promise<void> {
   view = 'landing'
   location.hash = '#landing'
 
-  // 0. Kill the render loop: flag + epoch bump so any pending rvfc/rAF
-  //    callback exits instead of rescheduling itself.
+  // 0. Kill the render loop: flag + epoch bump so any pending rAF callback
+  //    exits instead of rescheduling itself.
   appRunning = false
   loopEpoch += 1
   visibilityDispose?.()
@@ -931,7 +1117,12 @@ export async function stopApp(): Promise<void> {
   scaleStrip = null
   controls = null
   onboarding = null
+  liveHint = null
+  handStatusEl = null
+  lastHandStatusMessage = ''
   perfGuard = null
+  feelPanel?.dispose()
+  feelPanel = null
 
   startLanding()
 }

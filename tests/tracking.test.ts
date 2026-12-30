@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createCoverFitMapping, mapVideoToCanvas, type Point2D } from '../src/tracking/coordinateMapper';
 import { StableHandMatcher } from '../src/tracking/handIdentity';
-import { clampPinchThresholds, updatePinchState } from '../src/tracking/pinch';
+import {
+  clampPinchThresholds,
+  createPinchPersistenceState,
+  updatePinchPersistence,
+  updatePinchState,
+} from '../src/tracking/pinch';
+import { PINCH_PERSISTENCE_MS } from '../src/config/feel';
 
 const makeLandmarks = (pinchRatio: number): Point2D[] => {
   const points = Array.from({ length: 21 }, () => ({ x: 50, y: 50 }));
@@ -42,14 +48,45 @@ describe('updatePinchState hysteresis', () => {
     expect(updatePinchState(true, normalized, makeLandmarks(0.28)).isPinching).toBe(false);
   });
 
-  it('reports normalized pixel ratio and landmark points', () => {
+  it('stays pinching throughout the hysteresis band and exits only at pinchOff', () => {
+    for (const ratio of [0.19, 0.22, 0.25, 0.27, 0.2799]) {
+      expect(updatePinchState(true, normalized, makeLandmarks(ratio)).isPinching).toBe(true);
+    }
+    expect(updatePinchState(true, normalized, makeLandmarks(0.28)).isPinching).toBe(false);
+    expect(updatePinchState(false, normalized, makeLandmarks(0.19)).isPinching).toBe(false);
+  });
+
+  it('uses the midpoint of thumb and index tips as the pinch point', () => {
     const points = makeLandmarks(0.2);
     const result = updatePinchState(false, normalized, points);
     expect(result.ratio).toBeCloseTo(0.2);
     expect(result.thumbTip).toBe(points[4]);
     expect(result.indexTip).toBe(points[8]);
+    expect(result.pinchPoint.x).toBeCloseTo((points[4]!.x + points[8]!.x) / 2);
+    expect(result.pinchPoint.y).toBeCloseTo((points[4]!.y + points[8]!.y) / 2);
+    expect(result.pinchPoint.x).not.toBeCloseTo(points[8]!.x);
     expect(result.wrist).toBe(points[0]);
     expect(result.middleMcp).toBe(points[9]);
+  });
+
+  it('holds rise and fall changes for about 60 ms before committing', () => {
+    const state = createPinchPersistenceState(false);
+    expect(updatePinchPersistence(state, true, 1000, PINCH_PERSISTENCE_MS)).toBe(false);
+    expect(updatePinchPersistence(state, true, 1050, PINCH_PERSISTENCE_MS)).toBe(false);
+    expect(updatePinchPersistence(state, true, 1060, PINCH_PERSISTENCE_MS)).toBe(true);
+
+    expect(updatePinchPersistence(state, false, 1100, PINCH_PERSISTENCE_MS)).toBe(true);
+    expect(updatePinchPersistence(state, false, 1150, PINCH_PERSISTENCE_MS)).toBe(true);
+    expect(updatePinchPersistence(state, false, 1160, PINCH_PERSISTENCE_MS)).toBe(false);
+  });
+
+  it('cancels a pending change when the raw state bounces back', () => {
+    const state = createPinchPersistenceState(false);
+    expect(updatePinchPersistence(state, true, 1000, PINCH_PERSISTENCE_MS)).toBe(false);
+    expect(updatePinchPersistence(state, false, 1030, PINCH_PERSISTENCE_MS)).toBe(false);
+    expect(updatePinchPersistence(state, true, 1040, PINCH_PERSISTENCE_MS)).toBe(false);
+    expect(updatePinchPersistence(state, true, 1090, PINCH_PERSISTENCE_MS)).toBe(false);
+    expect(updatePinchPersistence(state, true, 1100, PINCH_PERSISTENCE_MS)).toBe(true);
   });
 
   it('does not report a pinch when landmarks are incomplete or palm scale is zero', () => {

@@ -121,12 +121,12 @@ export class DemoMode {
     this.canvas.removeEventListener('pointerleave', this.onUp)
   }
 
-  /** Convert pointer coords to canvas backing-space coords. */
-  private toCanvas(clientX: number, clientY: number): { x: number; y: number } {
+  /** Convert pointer coords to normalized display coords (0..1 of canvas). */
+  private toNormalized(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect()
-    const scaleX = this.canvas.width / rect.width
-    const scaleY = this.canvas.height / rect.height
-    return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY }
+    const width = rect.width > 0 ? rect.width : 1
+    const height = rect.height > 0 ? rect.height : 1
+    return { x: (clientX - rect.left) / width, y: (clientY - rect.top) / height }
   }
 
   /** Synthesize hand data from active pointers and run the gesture engine.
@@ -139,8 +139,8 @@ export class DemoMode {
     // A single pointer can therefore never pinch — it plucks strings freely.
     const canPinch = this.pointers.size >= 2
     for (const [id, p] of this.pointers) {
-      const pt = this.toCanvas(p.x, p.y)
-      hands.push({ id, pinch: canPinch && p.moved, indexTip: { x: pt.x, y: pt.y } })
+      const pt = this.toNormalized(p.x, p.y)
+      hands.push({ id, pinch: canPinch && p.moved, pinchPoint: { x: pt.x, y: pt.y } })
       for (const tipId of [8, 12, 16]) {
         fingertips.push({ id, tip: tipId, x: pt.x, y: pt.y, now })
       }

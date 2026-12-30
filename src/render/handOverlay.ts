@@ -13,6 +13,7 @@
 
 import { HandLandmarker } from '@mediapipe/tasks-vision'
 import type { TrackedHand } from '../tracking/handTracker'
+import { toCanvasPx } from '../coordinates'
 
 const CONNECTIONS = HandLandmarker.HAND_CONNECTIONS
 
@@ -112,8 +113,15 @@ export class HandOverlay {
     }
   }
 
-  /** Draw one fingertip's trail, newest point most opaque. */
-  private drawTrail(ctx: CanvasRenderingContext2D, trail: Trail, color: string): void {
+  /** Draw one fingertip's trail, newest point most opaque.
+   *  Trail points are stored normalized and converted here. */
+  private drawTrail(
+    ctx: CanvasRenderingContext2D,
+    trail: Trail,
+    color: string,
+    width: number,
+    height: number,
+  ): void {
     const len = trail.full ? TRAIL_LENGTH : trail.pos
     if (len < 2) return
     ctx.save()
@@ -122,8 +130,8 @@ export class HandOverlay {
     let first = true
     for (let k = 0; k < len; k += 1) {
       const index = (trail.pos + k) % TRAIL_LENGTH
-      const x = trail.xs[index]!
-      const y = trail.ys[index]!
+      const x = trail.xs[index]! * width
+      const y = trail.ys[index]! * height
       if (first) {
         ctx.moveTo(x, y)
         first = false
@@ -206,6 +214,8 @@ export class HandOverlay {
     hands: readonly TrackedHand[],
     count: number,
     now: number,
+    width: number,
+    height: number,
   ): void {
     // Prune trails for hands that are no longer tracked — hand IDs increase
     // monotonically, so stale entries could never be reused and would grow
@@ -226,36 +236,37 @@ export class HandOverlay {
       const hand = hands[handIndex]
       if (hand === undefined) continue
       const color = hand.pinch.isPinching ? PINCH_COLOR : handIndex === 0 ? HAND_COLOR_PRIMARY : HAND_COLOR_SECONDARY
+      const points = hand.mappedLandmarks.map((p) => toCanvasPx(p, width, height))
 
       // --- Fingertip trails (record + draw) ---
       for (const tipId of TRACKED_TIPS) {
-        const point = hand.mappedLandmarks[tipId]
-        if (point !== undefined) {
-          this.recordTip(hand.id, tipId, point.x, point.y)
-          this.drawTrail(ctx, this.getTrail(hand.id, tipId), color)
+        const normalized = hand.mappedLandmarks[tipId]
+        if (normalized !== undefined) {
+          this.recordTip(hand.id, tipId, normalized.x, normalized.y)
+          this.drawTrail(ctx, this.getTrail(hand.id, tipId), color, width, height)
         }
       }
 
       // --- Bones (tapered, solid red) ---
       for (let edgeIndex = 0; edgeIndex < CONNECTIONS.length; edgeIndex += 1) {
         const edge = CONNECTIONS[edgeIndex]!
-        const start = hand.mappedLandmarks[edge.start]
-        const end = hand.mappedLandmarks[edge.end]
+        const start = points[edge.start]
+        const end = points[edge.end]
         if (start === undefined || end === undefined) continue
         this.drawBone(ctx, start, end, edge.start, edge.end, color)
       }
 
       // --- Joints: lime-green core + dark outline ---
-      for (let landmarkIndex = 0; landmarkIndex < hand.mappedLandmarks.length; landmarkIndex += 1) {
-        const point = hand.mappedLandmarks[landmarkIndex]
+      for (let landmarkIndex = 0; landmarkIndex < points.length; landmarkIndex += 1) {
+        const point = points[landmarkIndex]
         if (point === undefined) continue
         this.drawJoint(ctx, point, landmarkIndex)
       }
 
       // --- Pinch feedback: white/pink energy arc between thumb(4) & index(8) tips + pulse ring ---
       if (hand.pinch.isPinching) {
-        const thumb = hand.mappedLandmarks[4]
-        const indexFinger = hand.mappedLandmarks[8]
+        const thumb = points[4]
+        const indexFinger = points[8]
         if (thumb !== undefined && indexFinger !== undefined) {
           const mx = (thumb.x + indexFinger.x) / 2
           const my = (thumb.y + indexFinger.y) / 2
@@ -311,6 +322,8 @@ export class HandOverlay {
     hands: readonly TrackedHand[],
     count: number,
     now: number,
+    width: number,
+    height: number,
   ): void {
     ctx.save()
     ctx.globalCompositeOperation = 'source-over'
@@ -318,9 +331,10 @@ export class HandOverlay {
     for (let handIndex = 0; handIndex < count; handIndex += 1) {
       const hand = hands[handIndex]
       if (hand === undefined) continue
+      const points = hand.mappedLandmarks.map((p) => toCanvasPx(p, width, height))
 
-      for (let landmarkIndex = 0; landmarkIndex < hand.mappedLandmarks.length; landmarkIndex += 1) {
-        const point = hand.mappedLandmarks[landmarkIndex]
+      for (let landmarkIndex = 0; landmarkIndex < points.length; landmarkIndex += 1) {
+        const point = points[landmarkIndex]
         if (point === undefined) continue
         const radius = jointRadius(landmarkIndex)
         ctx.beginPath()
@@ -330,8 +344,8 @@ export class HandOverlay {
       }
 
       if (hand.pinch.isPinching) {
-        const thumb = hand.mappedLandmarks[4]
-        const indexFinger = hand.mappedLandmarks[8]
+        const thumb = points[4]
+        const indexFinger = points[8]
         if (thumb !== undefined && indexFinger !== undefined) {
           const mx = (thumb.x + indexFinger.x) / 2
           const my = (thumb.y + indexFinger.y) / 2
