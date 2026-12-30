@@ -1,21 +1,11 @@
-// HoloHarp Phase 6 — demo / pointer fallback mode.
-//
-// When camera access is denied or unavailable, demo mode lets the user play the
-// harp with mouse/touch on the canvas:
-//   - Rest two pointers on the canvas (non-pinching) to arm, then drag them
-//     apart to stretch and create a string (same state machine as the hand
-//     tracker: IDLE → ARMED → STRETCHING → FROZEN).
-//   - Drag a single pointer across strings to pluck them.
-//   - Keys 1–8 play scale notes directly (handled by main.ts).
-//
-// The demo reuses StringCreationEngine.update() with synthetic hand data, so no
-// gesture logic is duplicated. engine.update() is pumped once per frame by the
-// main render loop (step() in main.ts calls demoMode.tick()).
+/**
+ * Pointer/touch fallback mode: reuses the same gesture engine with synthetic
+ * hands. One pointer sweeps and plucks; two dragged pointers pinch and stretch
+ * a new string. No HUD or telemetry dependencies.
+ */
 
 import { getAudioEngine } from '../audio/audioEngine'
 import { StringCreationEngine } from '../gestures/stringCreation'
-import { HUD } from './hud'
-import { ScaleStrip } from './scaleStrip'
 
 export interface DemoModeCallbacks {
   onEnabled: () => void
@@ -33,14 +23,11 @@ export class DemoMode {
   private readonly canvas: HTMLCanvasElement
   private readonly callbacks: DemoModeCallbacks
   private readonly engine: StringCreationEngine
-  private readonly hud: HUD
-  private readonly scaleStrip: ScaleStrip
 
   private enabled = false
   private pointers = new Map<number, DemoPointer>()
   private audioStarted = false
 
-  // Bound listeners so they can be removed cleanly on disable.
   private readonly onDown = (e: PointerEvent): void => {
     try {
       this.canvas.setPointerCapture(e.pointerId)
@@ -71,18 +58,13 @@ export class DemoMode {
   constructor(
     canvas: HTMLCanvasElement,
     engine: StringCreationEngine,
-    hud: HUD,
-    scaleStrip: ScaleStrip,
     callbacks: DemoModeCallbacks,
   ) {
     this.canvas = canvas
     this.engine = engine
-    this.hud = hud
-    this.scaleStrip = scaleStrip
     this.callbacks = callbacks
   }
 
-  /** Enable demo mode: attach pointer listeners. Frame pumping comes from main.ts. */
   enable(): void {
     if (this.enabled) return
     this.enabled = true
@@ -91,7 +73,6 @@ export class DemoMode {
     this.callbacks.onEnabled()
   }
 
-  /** Disable demo mode: remove listeners and clear pointer state. */
   disable(): void {
     if (!this.enabled) return
     this.enabled = false
@@ -121,7 +102,6 @@ export class DemoMode {
     this.canvas.removeEventListener('pointerleave', this.onUp)
   }
 
-  /** Convert pointer coords to normalized display coords (0..1 of canvas). */
   private toNormalized(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect()
     const width = rect.width > 0 ? rect.width : 1
@@ -129,14 +109,10 @@ export class DemoMode {
     return { x: (clientX - rect.left) / width, y: (clientY - rect.top) / height }
   }
 
-  /** Synthesize hand data from active pointers and run the gesture engine.
-   *  Called once per frame by the main render loop. */
+  /** Synthesize hand data from active pointers and run the gesture engine. */
   tick(now: number): void {
     const hands = []
     const fingertips = []
-    // Pinch requires at least two pointers AND a deliberate drag, so resting
-    // touches arm the engine (non-pinching) instead of pinching immediately.
-    // A single pointer can therefore never pinch — it plucks strings freely.
     const canPinch = this.pointers.size >= 2
     for (const [id, p] of this.pointers) {
       const pt = this.toNormalized(p.x, p.y)

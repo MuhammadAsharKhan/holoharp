@@ -41,6 +41,9 @@ export class HandOverlay {
     height: number,
     pluckTips: ReadonlyArray<number> = [],
   ): void {
+    const clientWidth = ctx.canvas?.clientWidth ?? 0
+    const unit = clientWidth > 0 ? width / clientWidth : 1
+
     ctx.save()
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
@@ -53,7 +56,7 @@ export class HandOverlay {
       // Thin white skeleton lines at 35%.
       ctx.strokeStyle = WHITE
       ctx.globalAlpha = HAND_LINE_OPACITY
-      ctx.lineWidth = HAND_LINE_WIDTH_CSS_PX
+      ctx.lineWidth = HAND_LINE_WIDTH_CSS_PX * unit
       ctx.beginPath()
       for (let edgeIndex = 0; edgeIndex < CONNECTIONS.length; edgeIndex += 1) {
         const edge = CONNECTIONS[edgeIndex]!
@@ -71,7 +74,7 @@ export class HandOverlay {
         ctx.globalAlpha = 1
         ctx.fillStyle = WHITE
         ctx.beginPath()
-        ctx.arc(indexTip.x, indexTip.y, HAND_INDEX_DOT_RADIUS_CSS_PX, 0, Math.PI * 2)
+        ctx.arc(indexTip.x, indexTip.y, HAND_INDEX_DOT_RADIUS_CSS_PX * unit, 0, Math.PI * 2)
         ctx.fill()
       }
     }

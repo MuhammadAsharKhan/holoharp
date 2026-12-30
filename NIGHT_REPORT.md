@@ -60,3 +60,16 @@ Checks run: `npm run typecheck` (0), `npm run test` (26 files, 205 tests), `npm 
 - Added `tests/landing/landing.dom.test.ts` (jsdom) for exact copy, 7 strings, How to play open/close paths, first-tap audio unlock, crossing pluck, and touch label. Updated the landing tests in `tests/landing/viewState.test.ts`.
 
 Checks run: `npm run typecheck` (0), focused landing tests (10 passed), full `npm run test`, `npm run build`.
+
+## Phase 6: Instrument screen — done
+
+- Rebuilt the instrument screen in `src/main.ts` and `src/styles/ui.css`. Removed the HUD, 24-note scale strip, onboarding/welcome dialog, theme button, colour dots, badge, FPS and telemetry panels, and the old controls module. Deleted `src/ui/hud.ts`, `src/ui/scaleStrip.ts`, `src/ui/onboarding.ts`, `src/ui/controls.ts` and their obsolete tests; telemetry remains available only with `?debug=1` through the debug FeelPanel.
+- Screen: mirrored grayscale camera under one translucent black rectangle (about 40% brightness), 1.5px white strings at 80%, 4px white endpoints, 13px grey note names, 600 ms white pluck vibration, dashed white stretch line with note name beside it, 35% white hand lines and an 8px white index dot.
+- Controls: plain text buttons on solid black top/bottom strips (safe-area aware): Home, Clear all (becomes Undo clear for 5 s), Record (shows `Stop 0:00` and counts while recording), Help; Sound on/off and Settings. Settings opens a bottom panel with Reverb, Brightness and Pinch sliders, Undo, Reset harp, Full screen and Close. Help opens the three-step panel and closes by button, Escape or outside click.
+- Hint line in the lower centre follows the five required sentences one at a time and hides after the first created string or after the demo sweep. Camera denial or failure shows a full-screen panel with allow instructions, Try again, Play with mouse and Home.
+- Demo mode reuses the gesture engine with pointer/touch hands; all tunables added to `src/config/feel.ts` (settings slider ranges, pinch gap, brightness range, landing constants).
+- Updated `tests/ui/liveHint.test.ts`, `tests/ui/demoMode.test.ts`, `tests/ui/demoMode.test.ts`, `tests/landing/viewState.test.ts`.
+- Headless Chromium checks with fake camera: landing -> Open camera -> 8 strings + hint `Show your hand to the camera`; Settings open/close; Clear all -> Undo clear -> Clear all; Record -> `Stop 0:01` -> Record; Sound on -> Sound off; Home returns to landing. Demo mode sweep hides the hint. Camera-denied panel Home and Play with mouse work. AudioWorklet logged `/audio/karplus-processor.js` in production preview.
+- Choice made: direct `/#app` shows a small start screen (Open camera / Play with mouse) so audio and camera start from a gesture. Reset harp lives in Settings. Hints appear as plain white text in a black bordered box at lower centre.
+
+Checks run: `npm run typecheck` (0), `npm run test` (25 files, 201 tests), `npm run build` (0), production preview smoke tests in headless Chromium.

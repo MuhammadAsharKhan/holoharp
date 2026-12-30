@@ -1,1 +1,370 @@
-/* Instrument screen styles (rebuilt in Phase 6). */
+/* ============================================================
+   Instrument screen: picture, plain-text controls on black strips,
+   bottom settings panel. Monochrome only.
+   ============================================================ */
+
+#app[data-view="app"] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--black);
+}
+
+canvas#main-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: var(--black);
+  touch-action: none;
+}
+
+.video-hidden {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.01;
+  pointer-events: none;
+}
+
+/* ---- Top and bottom black strips ---- */
+
+.instrument-top,
+.instrument-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  background: var(--black);
+  box-sizing: border-box;
+}
+
+.instrument-top {
+  top: 0;
+  padding-top: calc(var(--space-1) + env(safe-area-inset-top, 0px));
+  padding-right: calc(var(--space-2) + env(safe-area-inset-right, 0px));
+  padding-bottom: var(--space-1);
+  padding-left: calc(var(--space-2) + env(safe-area-inset-left, 0px));
+  border-bottom: 1px solid var(--grey-line);
+}
+
+.instrument-bottom {
+  bottom: 0;
+  padding-top: var(--space-1);
+  padding-right: calc(var(--space-2) + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(var(--space-2) + env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--grey-line);
+}
+
+.instrument-top .btn-text,
+.instrument-bottom .btn-text {
+  height: 44px;
+  padding: 0 var(--space-1);
+  color: var(--white);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.instrument-top-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* ---- Hint line + transient notice ---- */
+
+.instrument-hint,
+.instrument-notice {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  max-width: calc(100vw - 32px);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--grey-line);
+  border-radius: var(--radius);
+  background: var(--black);
+  color: var(--white);
+  text-align: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.instrument-hint {
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.instrument-notice {
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* ---- Camera denied / unavailable state ---- */
+
+.camera-denied {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--black);
+  color: var(--white);
+  box-sizing: border-box;
+}
+
+.denied-home {
+  position: absolute;
+  top: calc(var(--space-1) + env(safe-area-inset-top, 0px));
+  left: calc(var(--space-2) + env(safe-area-inset-left, 0px));
+}
+
+.camera-denied-content {
+  margin: auto;
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-3);
+  text-align: center;
+}
+
+.camera-denied-content h2 {
+  color: var(--white);
+}
+
+.camera-denied-content p {
+  color: var(--grey-text);
+  max-width: 46ch;
+}
+
+.camera-denied-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+/* ---- Settings bottom panel ---- */
+
+.sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.settings-panel {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--black);
+  border: 1px solid var(--grey-line);
+  border-radius: var(--radius);
+}
+
+.settings-panel h2 {
+  color: var(--white);
+}
+
+.settings-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.setting-row label {
+  color: var(--white);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-actions .btn {
+  flex: 1 1 auto;
+}
+
+/* ---- Debug feel panel (?debug=1 only) ---- */
+
+.feel-panel {
+  position: fixed;
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  right: var(--space-2);
+  z-index: 40;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--black);
+  border: 1px solid var(--grey-line);
+  border-radius: var(--radius);
+  color: var(--white);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.feel-panel-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
+
+.feel-panel-title {
+  color: var(--white);
+  font-size: 13px;
+  font-weight: 500;
+  margin-right: auto;
+}
+
+.feel-panel-btn {
+  min-height: 32px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--grey-line);
+  border-radius: var(--radius);
+  background: var(--black);
+  color: var(--white);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.feel-panel-btn:hover {
+  border-color: var(--white);
+}
+
+.feel-panel-telemetry,
+.feel-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.feel-panel-telemetry-row,
+.feel-panel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.feel-panel-row {
+  grid-template-columns: minmax(0, 1fr) 90px 64px;
+}
+
+.feel-panel-key,
+.feel-panel-telemetry-label {
+  color: var(--grey-text);
+  overflow-wrap: anywhere;
+}
+
+.feel-panel-telemetry-value {
+  color: var(--white);
+}
+
+.feel-panel-slider {
+  width: 100%;
+}
+
+.feel-panel-number {
+  width: 64px;
+  min-height: 28px;
+  padding: 0 4px;
+  background: var(--black);
+  border: 1px solid var(--grey-line);
+  border-radius: var(--radius);
+  color: var(--white);
+  font-size: 13px;
+}
+
+.feel-panel.collapsed .feel-panel-list,
+.feel-panel.collapsed .feel-panel-telemetry {
+  display: none;
+}
+
+/* ---- Starting gate for direct /#app ---- */
+
+.startup-gate {
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  text-align: center;
+  background: var(--black);
+}
+
+.startup-gate p {
+  color: var(--grey-text);
+}
+
+.startup-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+@media (max-width: 480px) {
+  .instrument-top,
+  .instrument-bottom {
+    padding-right: calc(var(--space-2) + env(safe-area-inset-right, 0px));
+    padding-left: calc(var(--space-2) + env(safe-area-inset-left, 0px));
+  }
+
+  .instrument-hint {
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .btn-text {
+    transition: none;
+  }
+}

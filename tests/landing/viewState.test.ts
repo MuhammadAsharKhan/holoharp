@@ -201,45 +201,6 @@ vi.mock('../../src/audio/audioEngine', () => {
   return { getAudioEngine: vi.fn((): typeof engine => engine), __engine: engine }
 })
 
-vi.mock('../../src/ui/hud', () => ({
-  HUD: class {
-    setAudioStatus = vi.fn()
-    addEvent = vi.fn()
-    setStringsCount = vi.fn()
-    setCameraState = vi.fn()
-    setTrackerState = vi.fn()
-    setReadyState = vi.fn()
-    show = vi.fn()
-    hide = vi.fn()
-    isHidden = vi.fn((): boolean => false)
-    update = vi.fn()
-  },
-}))
-
-vi.mock('../../src/ui/scaleStrip', () => ({
-  ScaleStrip: class {
-    setActive = vi.fn()
-    setNotes = vi.fn()
-  },
-}))
-
-vi.mock('../../src/ui/onboarding', () => ({
-  Onboarding: class {
-    showIfNeeded = vi.fn()
-    dismiss = vi.fn()
-    reopen = vi.fn()
-  },
-}))
-
-vi.mock('../../src/ui/controls', () => ({
-  Controls: class {
-    setThemeLabel = vi.fn()
-    setRecordVisible = vi.fn()
-    setRecordActive = vi.fn()
-    setScale = vi.fn()
-  },
-}))
-
 vi.mock('../../src/render/perfGuard', () => ({
   PerfGuard: class {
     setOnChange = vi.fn()
@@ -264,6 +225,7 @@ vi.mock('../../src/ui/demoMode', () => ({
     enable = vi.fn()
     disable = vi.fn()
     getEnabled = vi.fn((): boolean => false)
+    tick = vi.fn()
   },
 }))
 
@@ -324,12 +286,11 @@ function makeContainer(): any {
   let inner = ''
   const launch = makeEl('button')
   const demo = makeEl('button')
-  const manual = makeEl('a')
-  const manualTarget = makeEl('section')
-  const controlsTarget = makeEl('section')
-  const homeTarget = makeEl('header')
-  const home = makeEl('a')
-  const canvas = makeEl('canvas')
+  const howTo = makeEl('button')
+  const close = makeEl('button')
+  const overlay = makeEl('div')
+  overlay.hidden = true
+  const panel = makeEl('div')
   return {
     get innerHTML(): string {
       return inner
@@ -337,20 +298,21 @@ function makeContainer(): any {
     set innerHTML(v: string) {
       inner = v
     },
+    style: { setProperty: vi.fn() },
+    getBoundingClientRect: vi.fn(() => ({ left: 0, top: 0, width: 1280, height: 720 })),
     querySelector: vi.fn((sel: string): any => {
       if (sel === '[data-action="launch"]') return launch
       if (sel === '[data-action="demo"]') return demo
-      if (sel === '[data-action="manual"]') return manual
-      if (sel === '.wordmark') return home
-      if (sel === '#how-to-play') return manualTarget
-      if (sel === '#controls') return controlsTarget
-      if (sel === '#home') return homeTarget
-      if (sel === '#ambient-preview') return canvas
+      if (sel === '[data-action="how-to"]') return howTo
+      if (sel === '[data-howto-overlay]') return overlay
+      if (sel === '.howto-panel') return panel
+      if (sel === '[data-howto-close]') return close
       return null
     }),
     querySelectorAll: vi.fn((sel: string): any[] => {
       if (sel === '[data-action="launch"]') return [launch]
       if (sel === '[data-action="demo"]') return [demo]
+      if (sel === '[data-string-index]') return []
       return []
     }),
     addEventListener: vi.fn(),
@@ -359,7 +321,7 @@ function makeContainer(): any {
 }
 
 describe('Landing module', () => {
-  it('renders the shell and wires launch / demo / manual callbacks', () => {
+  it('renders the exact copy and wires launch / demo / how-to callbacks', () => {
     const onLaunch = vi.fn()
     const onDemoMode = vi.fn()
     const container = makeContainer()
@@ -369,12 +331,19 @@ describe('Landing module', () => {
 
     expect(container.innerHTML).toContain('HoloHarp')
     expect(container.innerHTML).toContain('How to play')
-    expect(container.innerHTML).toContain('Launch instrument')
-    expect(container.innerHTML).toContain('Try without camera')
+    expect(container.innerHTML).toContain('Play strings in the air.')
+    expect(container.innerHTML).toContain(
+      'HoloHarp uses your camera to follow your hands. Sweep a finger across a string to hear it, or pinch with both hands and pull to make a new one.',
+    )
+    expect(container.innerHTML).toContain('Open camera')
+    expect(container.innerHTML).toContain('Play with mouse')
+    expect(container.innerHTML).toContain('Your video stays on your device.')
 
     const launch = container.querySelector('[data-action="launch"]')!
     const demo = container.querySelector('[data-action="demo"]')!
-    const manual = container.querySelector('[data-action="manual"]')!
+    const howTo = container.querySelector('[data-action="how-to"]')!
+    const overlay = container.querySelector('[data-howto-overlay]')!
+    const close = container.querySelector('[data-howto-close]')!
 
     launch.dispatchEvent({ type: 'click', preventDefault: vi.fn() } as any)
     expect(onLaunch).toHaveBeenCalledTimes(1)
@@ -383,21 +352,23 @@ describe('Landing module', () => {
     demo.dispatchEvent({ type: 'click', preventDefault: vi.fn() } as any)
     expect(onDemoMode).toHaveBeenCalledTimes(1)
 
-    manual.dispatchEvent({ type: 'click', preventDefault: vi.fn() } as any)
-    expect(container.querySelector('#how-to-play').scrollIntoView).toHaveBeenCalledWith({
-      behavior: 'smooth',
-      block: 'start',
-    })
+    howTo.dispatchEvent({ type: 'click', preventDefault: vi.fn() } as any)
+    expect(overlay.hidden).toBe(false)
+    expect(landing.isHowToOpen()).toBe(true)
+    close.dispatchEvent({ type: 'click', preventDefault: vi.fn() } as any)
+    expect(overlay.hidden).toBe(true)
+    expect(landing.isHowToOpen()).toBe(false)
 
     landing.unmount()
     expect(container.innerHTML).toBe('')
   })
 
-  it('starts and stops the ambient preview without camera or audio', () => {
+  it('unmounts cleanly without starting camera or audio on mount', () => {
     const container = makeContainer()
+    mGetAudioEngine.mockClear()
     const landing = new Landing(container, { onLaunch: vi.fn(), onDemoMode: vi.fn() })
     landing.mount()
-    expect(container.querySelector('#ambient-preview')).toBeTruthy()
+    expect(mGetAudioEngine).not.toHaveBeenCalled()
     landing.unmount()
     expect(container.innerHTML).toBe('')
   })
