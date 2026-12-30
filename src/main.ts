@@ -25,7 +25,7 @@ const APP_HTML = `
 <video id="webcam" class="video-hidden" playsinline webkit-playsinline muted autoplay></video>
 
 <header class="top-bar">
-  <div class="top-left" id="perf-pill"></div>
+  <div class="top-left"><div id="perf-pill" class="perf-pill" role="status" aria-live="off"></div></div>
   <div class="top-center">
     <div class="badge">
       <span class="status-dot" aria-hidden="true"></span>
