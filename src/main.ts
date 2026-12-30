@@ -192,6 +192,7 @@ function toggleFullscreen(): void {
 /** Phase 6: switch to pointer/demo mode when the camera is unavailable. */
 function enableDemoMode(): void {
   if (!engine || !hud || !scaleStrip) return
+  cameraState = 'unsupported'
   const errorBanner = document.getElementById('error-banner')!
   errorBanner.hidden = true
   demoMode = new DemoMode(canvas, engine, hud, scaleStrip, {
