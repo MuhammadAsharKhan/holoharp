@@ -100,40 +100,67 @@ export let CLEAR_UNDO_OFFER_MS = 5000
 /** ms: how long the transient "string limit" notice stays visible. */
 export let STRING_LIMIT_NOTICE_MS = 2500
 
-// ---- String visuals (CSS px unless noted) ----
+// ---- String, hand, and camera visuals (CSS px unless noted) ----
 
-/** CSS px: width of the single soft glow halo around each string. */
-export let STRING_GLOW_WIDTH_CSS_PX = 6
+/** CSS px: width of a fixed string line. */
+export let STRING_CORE_WIDTH_CSS_PX = 1.5
 
-/** 0..1: opacity of the string glow halo. */
-export let STRING_GLOW_ALPHA = 0.16
+/** 0..1: opacity of an idle fixed string. */
+export let STRING_OPACITY = 0.8
 
-/** CSS px: width of the string's bright core line. */
-export let STRING_CORE_WIDTH_CSS_PX = 1.75
+/** CSS px: radius of the 4px white endpoint circles. */
+export let STRING_ENDPOINT_RADIUS_CSS_PX = 2
 
-/** 0..1: how far string accent colors are desaturated toward calm tones. */
-export let STRING_ACCENT_DESAT = 0.45
+/** ms: pluck flash and vibration settle time. */
+export let STRING_PLUCK_FADE_MS = 600
 
-/** CSS px: endpoint orb glow and core radii. */
-export let ORB_GLOW_RADIUS_CSS_PX = 5
-export let ORB_CORE_RADIUS_CSS_PX = 2
+/** CSS px: maximum sideways vibration at the middle of a plucked string. */
+export let STRING_PLUCK_WOBBLE_CSS_PX = 12
 
-/** 0..1: opacity of the note label text. */
-export let NOTE_LABEL_ALPHA = 0.55
+/** Hz: vibration frequency of a plucked string. */
+export let STRING_PLUCK_WOBBLE_HZ = 14
 
-/** 0..1: uniform dim overlay drawn over the camera image. */
-export let CAMERA_DIM_ALPHA = 0.16
+/** CSS px: note name text size under each string and beside a stretched string. */
+export let NOTE_LABEL_FONT_CSS_PX = 13
+
+/** CSS px: gap between the string midpoint and the note name below it. */
+export let NOTE_LABEL_OFFSET_CSS_PX = 16
+
+/** CSS px: minimum label distance from the canvas edge. */
+export let NOTE_LABEL_MARGIN_CSS_PX = 8
+
+/** CSS px: stroke width of the dashed line while stretching a new string. */
+export let STRETCH_DASH_WIDTH_CSS_PX = 1.5
+
+/** CSS px: dash length and gap of the stretched string line. */
+export let STRETCH_DASH_LENGTH_CSS_PX = 8
+export let STRETCH_DASH_GAP_CSS_PX = 8
+
+/** CSS px: gap between the stretch midpoint and its note name. */
+export let STRETCH_LABEL_OFFSET_CSS_PX = 14
+
+/** CSS px: hand skeleton line width. */
+export let HAND_LINE_WIDTH_CSS_PX = 1
+
+/** 0..1: opacity of the thin hand skeleton lines. */
+export let HAND_LINE_OPACITY = 0.35
+
+/** CSS px: radius of the solid white playing-index fingertip dot. */
+export let HAND_INDEX_DOT_RADIUS_CSS_PX = 4
+
+/** 0..1: black overlay over the grayscale camera. 0.6 leaves about 40% brightness. */
+export let CAMERA_DIM_ALPHA = 0.6
 
 // ---- Hit testing ----
 
 /** Short sides: fingertip distance from a string that shows the hover glint. */
 export let HOVER_RADIUS = 18 / 720
 
-/** Pixels: radius of the hold-to-delete progress ring around the pinch point. */
+/** CSS px: radius of the hold-to-delete progress ring around the pinch point. */
 export let DELETE_PROGRESS_RADIUS_PX = 18
 
-/** Pixels: stroke width of the hold-to-delete progress ring. */
-export let DELETE_PROGRESS_WIDTH_PX = 3
+/** CSS px: stroke width of the hold-to-delete progress ring. */
+export let DELETE_PROGRESS_WIDTH_PX = 1.5
 
 // ---- Ready harp, live hint, and hand status ----
 
@@ -532,13 +559,22 @@ for (const [key, get, set] of [
   ['STRING_MAX_COUNT', () => STRING_MAX_COUNT, (v: number) => { STRING_MAX_COUNT = v }],
   ['CLEAR_UNDO_OFFER_MS', () => CLEAR_UNDO_OFFER_MS, (v: number) => { CLEAR_UNDO_OFFER_MS = v }],
   ['STRING_LIMIT_NOTICE_MS', () => STRING_LIMIT_NOTICE_MS, (v: number) => { STRING_LIMIT_NOTICE_MS = v }],
-  ['STRING_GLOW_WIDTH_CSS_PX', () => STRING_GLOW_WIDTH_CSS_PX, (v: number) => { STRING_GLOW_WIDTH_CSS_PX = v }],
-  ['STRING_GLOW_ALPHA', () => STRING_GLOW_ALPHA, (v: number) => { STRING_GLOW_ALPHA = v }],
   ['STRING_CORE_WIDTH_CSS_PX', () => STRING_CORE_WIDTH_CSS_PX, (v: number) => { STRING_CORE_WIDTH_CSS_PX = v }],
-  ['STRING_ACCENT_DESAT', () => STRING_ACCENT_DESAT, (v: number) => { STRING_ACCENT_DESAT = v }],
-  ['ORB_GLOW_RADIUS_CSS_PX', () => ORB_GLOW_RADIUS_CSS_PX, (v: number) => { ORB_GLOW_RADIUS_CSS_PX = v }],
-  ['ORB_CORE_RADIUS_CSS_PX', () => ORB_CORE_RADIUS_CSS_PX, (v: number) => { ORB_CORE_RADIUS_CSS_PX = v }],
-  ['NOTE_LABEL_ALPHA', () => NOTE_LABEL_ALPHA, (v: number) => { NOTE_LABEL_ALPHA = v }],
+  ['STRING_OPACITY', () => STRING_OPACITY, (v: number) => { STRING_OPACITY = v }],
+  ['STRING_ENDPOINT_RADIUS_CSS_PX', () => STRING_ENDPOINT_RADIUS_CSS_PX, (v: number) => { STRING_ENDPOINT_RADIUS_CSS_PX = v }],
+  ['STRING_PLUCK_FADE_MS', () => STRING_PLUCK_FADE_MS, (v: number) => { STRING_PLUCK_FADE_MS = v }],
+  ['STRING_PLUCK_WOBBLE_CSS_PX', () => STRING_PLUCK_WOBBLE_CSS_PX, (v: number) => { STRING_PLUCK_WOBBLE_CSS_PX = v }],
+  ['STRING_PLUCK_WOBBLE_HZ', () => STRING_PLUCK_WOBBLE_HZ, (v: number) => { STRING_PLUCK_WOBBLE_HZ = v }],
+  ['NOTE_LABEL_FONT_CSS_PX', () => NOTE_LABEL_FONT_CSS_PX, (v: number) => { NOTE_LABEL_FONT_CSS_PX = v }],
+  ['NOTE_LABEL_OFFSET_CSS_PX', () => NOTE_LABEL_OFFSET_CSS_PX, (v: number) => { NOTE_LABEL_OFFSET_CSS_PX = v }],
+  ['NOTE_LABEL_MARGIN_CSS_PX', () => NOTE_LABEL_MARGIN_CSS_PX, (v: number) => { NOTE_LABEL_MARGIN_CSS_PX = v }],
+  ['STRETCH_DASH_WIDTH_CSS_PX', () => STRETCH_DASH_WIDTH_CSS_PX, (v: number) => { STRETCH_DASH_WIDTH_CSS_PX = v }],
+  ['STRETCH_DASH_LENGTH_CSS_PX', () => STRETCH_DASH_LENGTH_CSS_PX, (v: number) => { STRETCH_DASH_LENGTH_CSS_PX = v }],
+  ['STRETCH_DASH_GAP_CSS_PX', () => STRETCH_DASH_GAP_CSS_PX, (v: number) => { STRETCH_DASH_GAP_CSS_PX = v }],
+  ['STRETCH_LABEL_OFFSET_CSS_PX', () => STRETCH_LABEL_OFFSET_CSS_PX, (v: number) => { STRETCH_LABEL_OFFSET_CSS_PX = v }],
+  ['HAND_LINE_WIDTH_CSS_PX', () => HAND_LINE_WIDTH_CSS_PX, (v: number) => { HAND_LINE_WIDTH_CSS_PX = v }],
+  ['HAND_LINE_OPACITY', () => HAND_LINE_OPACITY, (v: number) => { HAND_LINE_OPACITY = v }],
+  ['HAND_INDEX_DOT_RADIUS_CSS_PX', () => HAND_INDEX_DOT_RADIUS_CSS_PX, (v: number) => { HAND_INDEX_DOT_RADIUS_CSS_PX = v }],
   ['CAMERA_DIM_ALPHA', () => CAMERA_DIM_ALPHA, (v: number) => { CAMERA_DIM_ALPHA = v }],
   ['HOVER_RADIUS', () => HOVER_RADIUS, (v: number) => { HOVER_RADIUS = v }],
   ['DELETE_PROGRESS_RADIUS_PX', () => DELETE_PROGRESS_RADIUS_PX, (v: number) => { DELETE_PROGRESS_RADIUS_PX = v }],

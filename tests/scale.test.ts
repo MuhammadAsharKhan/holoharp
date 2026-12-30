@@ -12,7 +12,6 @@ import {
   noteIndexForNormalizedLength,
 } from '../src/gestures/stringCreation'
 import { StringStore } from '../src/state/stringStore'
-import { NOTE_ACCENT_COLORS, noteAccentColor } from '../src/render/stringRenderer'
 import { STRING_LENGTH_MAX_SHORT_SIDES, STRING_LENGTH_MIN_SHORT_SIDES } from '../src/config/feel'
 
 const TEST_W = 1280
@@ -150,23 +149,3 @@ describe('scale change retuning', () => {
   })
 })
 
-describe('string colours follow scale degrees', () => {
-  it('maps degrees 0..6 to distinct accents without wrapping a 5-colour palette', () => {
-    expect(NOTE_ACCENT_COLORS).toHaveLength(7)
-    const colors = [0, 1, 2, 3, 4, 5, 6].map((degree) => noteAccentColor(degree))
-    expect(new Set(colors).size).toBe(7)
-    expect(noteAccentColor(0)).toBe(noteAccentColor(5 - 5))
-    expect(noteAccentColor(5)).not.toBe(noteAccentColor(0))
-  })
-
-  it('gives 5 unique colours for pentatonic notes and 7 for major notes', () => {
-    const pentatonicColors = new Set(
-      getNotesForScale('major-pentatonic').map((note) => noteAccentColor(note.degreeIndex)),
-    )
-    const majorColors = new Set(
-      getNotesForScale('major').map((note) => noteAccentColor(note.degreeIndex)),
-    )
-    expect(pentatonicColors.size).toBe(5)
-    expect(majorColors.size).toBe(7)
-  })
-})

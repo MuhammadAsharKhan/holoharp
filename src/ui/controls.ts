@@ -3,7 +3,7 @@
  *
  * Glassmorphic dock with buttons/sliders:
  *   Mute / Unmute (Space), Reverb slider, Scale selector, Clear (R),
- *   Reset to harp, Undo (U), Toggle HUD (H), Theme (1/2/3), Fullscreen (F).
+ *   Reset to harp, Undo (U), Toggle HUD (H), Fullscreen (F).
  *
  * All buttons have aria-labels, focus-visible styles, and >= 44px touch
  * targets on mobile.
@@ -20,7 +20,6 @@ export interface ControlsCallbacks {
   readonly onResetHarp: () => void
   readonly onUndo: () => void
   readonly onToggleHUD: () => void
-  readonly onThemeChange: (theme: string) => void
   readonly onFullscreen: () => void
   readonly onHelp: () => void
   readonly onScaleChange: (scaleId: ScaleId) => void
@@ -36,7 +35,6 @@ export class Controls {
   private reverbSlider!: HTMLInputElement
   private brightnessSlider!: HTMLInputElement
   private pinchSlider!: HTMLInputElement
-  private themeBtn!: HTMLButtonElement
   private scaleSelect!: HTMLSelectElement
 
   constructor(container: HTMLElement, callbacks: ControlsCallbacks) {
@@ -188,15 +186,6 @@ export class Controls {
     hudBtn.addEventListener('click', () => this.callbacks.onToggleHUD())
     this.container.appendChild(hudBtn)
 
-    // Theme
-    this.themeBtn = document.createElement('button')
-    this.themeBtn.type = 'button'
-    this.themeBtn.className = 'dock-btn'
-    this.themeBtn.textContent = isMobile() ? 'Theme' : 'Theme: Cyan (1)'
-    this.themeBtn.setAttribute('aria-label', 'Cycle theme: Cyan, Amber, Violet')
-    this.themeBtn.addEventListener('click', () => this.callbacks.onThemeChange('next'))
-    this.container.appendChild(this.themeBtn)
-
     // Fullscreen
     const fsBtn = document.createElement('button')
     fsBtn.type = 'button'
@@ -221,12 +210,4 @@ export class Controls {
     this.scaleSelect.value = scaleId
   }
 
-  setThemeLabel(theme: string): void {
-    const labels: Record<string, string> = {
-      cyan: isMobile() ? 'Theme' : 'Theme: Cyan (1)',
-      amber: isMobile() ? 'Theme' : 'Theme: Amber (2)',
-      violet: isMobile() ? 'Theme' : 'Theme: Violet (3)',
-    }
-    this.themeBtn.textContent = labels[theme] ?? `Theme: ${theme}`
-  }
 }

@@ -38,14 +38,14 @@ const HAND_SVG = `
 <svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <defs>
     <linearGradient id="boneGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fbbf24" />
-      <stop offset="100%" stop-color="#22d3ee" />
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#FFFFFF" />
     </linearGradient>
   </defs>
   <!-- wrist -->
-  <circle cx="100" cy="150" r="18" fill="#fbbf24" />
+  <circle cx="100" cy="150" r="18" fill="#FFFFFF" />
   <!-- palm -->
-  <path d="M82 130 Q100 110 118 130 Q118 150 100 150 Q82 150 82 130 Z" fill="rgba(103,232,249,0.2)" />
+  <path d="M82 130 Q100 110 118 130 Q118 150 100 150 Q82 150 82 130 Z" fill="rgba(255,255,255,0.2)" />
   <!-- fingers -->
   <g stroke="url(#boneGrad)" stroke-width="6" fill="none" stroke-linecap="round">
     <line x1="100" y1="130" x2="100" y2="60" />
@@ -55,14 +55,14 @@ const HAND_SVG = `
     <line x1="78" y1="132" x2="70" y2="78" />
   </g>
   <!-- joints -->
-  <circle cx="100" cy="60" r="5" fill="#22d3ee" />
-  <circle cx="132" cy="55" r="5" fill="#22d3ee" />
-  <circle cx="158" cy="52" r="5" fill="#22d3ee" />
-  <circle cx="174" cy="62" r="5" fill="#22d3ee" />
-  <circle cx="70" cy="78" r="5" fill="#22d3ee" />
+  <circle cx="100" cy="60" r="5" fill="#FFFFFF" />
+  <circle cx="132" cy="55" r="5" fill="#FFFFFF" />
+  <circle cx="158" cy="52" r="5" fill="#FFFFFF" />
+  <circle cx="174" cy="62" r="5" fill="#FFFFFF" />
+  <circle cx="70" cy="78" r="5" fill="#FFFFFF" />
   <!-- thumb pinch indicator -->
-  <circle cx="100" cy="130" r="8" fill="none" stroke="#fbbf24" stroke-width="2" />
-  <circle cx="100" cy="130" r="3" fill="#fbbf24" />
+  <circle cx="100" cy="130" r="8" fill="none" stroke="#FFFFFF" stroke-width="2" />
+  <circle cx="100" cy="130" r="3" fill="#FFFFFF" />
 </svg>
 `
 

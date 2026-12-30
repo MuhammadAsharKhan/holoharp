@@ -20,7 +20,6 @@ import { handTrackingStatus } from './tracking/handStatus';
 import type { HarpInsets } from './state/harpLayout';
 import { Controls } from './ui/controls';
 import { formatPluckEvent, formatStringCreatedEvent, formatPinchEvent } from './render/telemetry';
-import { THEMES, loadTheme, saveTheme, cycleTheme, themeColors, type Theme } from './ui/theme';
 import { PerfGuard, guardVisibility, isVisibilityPaused, setVisibilityResume } from './render/perfGuard';
 import { ClipRecorder } from './ui/recorder';
 import { DemoMode } from './ui/demoMode';
@@ -232,18 +231,6 @@ let stream: MediaStream | null = null
 // this so late camera/permission/tracker promises cannot mount stale UI.
 let startupToken = 0
 
-// Theme
-let currentTheme: Theme = loadTheme()
-
-function applyTheme(theme: Theme): void {
-  document.documentElement.setAttribute('data-theme', theme)
-  currentTheme = theme
-  controls?.setThemeLabel(theme)
-
-  const colors = themeColors(theme)
-  renderer?.setThemeColors(colors.accent, colors.primary, colors.secondary, colors.pinch, colors.warm, colors.cool)
-}
-
 /** Format recorder elapsed seconds as m:ss. */
 function formatElapsed(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds))
@@ -253,7 +240,7 @@ function formatElapsed(seconds: number): string {
 }
 
 // Keyboard shortcuts: U = undo, R = clear, Space = mute, H = toggle HUD,
-// 1/2/3 = themes, F = fullscreen. Only active while the instrument view is open.
+// F = fullscreen. Only active while the instrument view is open.
 const handleKeyboard = (e: KeyboardEvent): void => {
   if (view !== 'app') return
   // Ignore auto-repeat — holding Space would strobe mute on/off, holding R
@@ -282,16 +269,8 @@ const handleKeyboard = (e: KeyboardEvent): void => {
     engine.undoLastString()
   } else if (e.key === 'R') {
     performClearAll()
-  } else if (e.key === '1' || e.key === '2' || e.key === '3') {
+  } else if (e.key >= '1' && e.key <= '8') {
     // In demo mode, keys 1-8 play notes directly.
-    if (demoMode?.getEnabled()) {
-      void playDemoNote(parseInt(e.key, 10) - 1)
-    } else {
-      const theme = THEMES[parseInt(e.key, 10) - 1]!
-      saveTheme(theme)
-      applyTheme(theme)
-    }
-  } else if (e.key >= '4' && e.key <= '8') {
     if (demoMode?.getEnabled()) {
       void playDemoNote(parseInt(e.key, 10) - 1)
     }
@@ -760,11 +739,6 @@ export async function startApp(demo: boolean): Promise<void> {
         }
       }
     },
-    onThemeChange: () => {
-      const next = cycleTheme(currentTheme)
-      saveTheme(next)
-      applyTheme(next)
-    },
     onFullscreen: toggleFullscreen,
     onScaleChange: (scaleId) => {
       applyScale(scaleId)
@@ -1084,9 +1058,6 @@ export async function startApp(demo: boolean): Promise<void> {
   renderer.setBloomEnabled?.(!isMobileScreen)
   renderer.setDetectionIntervalMs?.(currentDetectionIntervalMs())
   setCameraGradeLite(isMobileScreen)
-
-  // Apply theme
-  applyTheme(loadTheme())
 
   // ?debug=1: live feel-tuning panel with end-to-end latency figures.
   if (DEBUG_MODE) {

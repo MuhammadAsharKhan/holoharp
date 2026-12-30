@@ -38,3 +38,14 @@ Verified against the code and existing tests; no audio code change was needed.
 - AudioWorklet production load checked: `vite build` copies `karplus-core.js` and `karplus-processor.js` to `dist/audio/`. Served the built `dist` on localhost and opened it in headless Chromium with a fake camera; console logged `[HoloHarp] AudioWorklet ready: /audio/karplus-processor.js`, so the worklet path ran, not the fallback. The fallback uses the same shared core and is covered by `tests/audioEngine.test.ts`.
 
 Checks run: `npm run typecheck`, full `npm run test`, `npm run build`, and production preview load in Chromium.
+
+## Phase 4: Design system — done
+
+- Replaced the old stylesheet with `src/styles/theme.css`: only `--black #000000`, `--white #FFFFFF`, `--grey-text #A6A6A6`, `--grey-line #333333` (plus the specified primary hover shade `#D9D9D9`). Spacing uses only 8/16/24/40/64/96 px; corners are 2px.
+- Added Google Fonts: Bodoni Moda 500 for headings 32px and larger, Instrument Sans 400/500 for everything else. No monospace.
+- Added the full button system: primary (52px high, 0 28px padding), secondary (1px grey-line border), text button (44x44 touch area), hover/pressed/focus-visible/disabled-loading states. Global `[hidden] { display: none !important; }` stops the shared hidden-button bug.
+- Removed `src/ui/theme.ts`, the theme button, the `1/2/3` shortcuts, theme persistence, renderer theme colours, and per-note string colours. `tests/ui/themePersistence.test.ts` and the old colour assertions in `tests/scale.test.ts` were removed because those features were intentionally deleted.
+- Rewrote drawing in monochrome: grayscale mirrored camera with one translucent black rectangle (about 40% brightness left), 1.5px white strings at 80%, 4px endpoint circles, 13px grey note names, dashed white stretch line, pluck flash/vibration settling over 600 ms, thin 35% white hand lines and an 8px white index dot. No glow, bloom, sparks, or coloured overlays.
+- New visual tunables live in `src/config/feel.ts` (600 ms fade, 15% min length, string/hand/camera sizes and opacities).
+
+Checks run: `npm run typecheck` (0), `npm run test` (26 files, 205 tests), `npm run build` (0).
