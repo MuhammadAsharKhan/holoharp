@@ -905,6 +905,7 @@ export async function startApp(demo: boolean): Promise<void> {
       )
     },
     onStringCreated: function (record) {
+      liveHint?.notifyStringCreated()
       hud?.setStringsCount(engine!.stringCount)
       // Play the new note once, softly, on commit.
       const midX = (record.p1.x + record.p2.x) / 2
@@ -933,7 +934,7 @@ export async function startApp(demo: boolean): Promise<void> {
       showAppNotice(`String limit (${STRING_MAX_COUNT}) — oldest string removed`)
     },
     onPluck: function (event) {
-      liveHint?.dismiss()
+      liveHint?.notifyPluck()
       const noteName = event.noteName
       lastEvent = 'flick ' + Math.round(event.speedShortSidePerSec) + ' short-sides/s -> play ' + noteName
 
@@ -970,6 +971,7 @@ export async function startApp(demo: boolean): Promise<void> {
 
   // Initialize the Phase 4 renderer
   renderer = new Renderer(ctx, video, tracker, engine, mapping, (snapshot, nowMs) => {
+    liveHint?.notifyHands(snapshot.hands)
     if (hud) hud.update(snapshot, nowMs)
   })
   rendererReady = true
@@ -1164,8 +1166,11 @@ export async function startApp(demo: boolean): Promise<void> {
     if (appRunning) schedule(step)
   })
 
-  // First-timers get one live hint; detailed help stays behind ? / Help.
-  liveHint?.showIfNeeded()
+  // First-timers get sequential live hints; detailed help stays behind ? / Help.
+  // Demo mode has no camera hands, so the hand-tracking hints do not apply.
+  if (!demo) {
+    liveHint?.showIfNeeded()
+  }
 
   // Initialize audio on first user gesture (browser requirement).
   // Mobile browsers resume on touchstart; desktop on click/keydown.
