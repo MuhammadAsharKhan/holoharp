@@ -68,8 +68,60 @@ Checks run: `npm run typecheck` (0), focused landing tests (10 passed), full `np
 - Controls: plain text buttons on solid black top/bottom strips (safe-area aware): Home, Clear all (becomes Undo clear for 5 s), Record (shows `Stop 0:00` and counts while recording), Help; Sound on/off and Settings. Settings opens a bottom panel with Reverb, Brightness and Pinch sliders, Undo, Reset harp, Full screen and Close. Help opens the three-step panel and closes by button, Escape or outside click.
 - Hint line in the lower centre follows the five required sentences one at a time and hides after the first created string or after the demo sweep. Camera denial or failure shows a full-screen panel with allow instructions, Try again, Play with mouse and Home.
 - Demo mode reuses the gesture engine with pointer/touch hands; all tunables added to `src/config/feel.ts` (settings slider ranges, pinch gap, brightness range, landing constants).
-- Updated `tests/ui/liveHint.test.ts`, `tests/ui/demoMode.test.ts`, `tests/ui/demoMode.test.ts`, `tests/landing/viewState.test.ts`.
+- Updated `tests/ui/liveHint.test.ts`, `tests/ui/demoMode.test.ts`, `tests/landing/viewState.test.ts`.
 - Headless Chromium checks with fake camera: landing -> Open camera -> 8 strings + hint `Show your hand to the camera`; Settings open/close; Clear all -> Undo clear -> Clear all; Record -> `Stop 0:01` -> Record; Sound on -> Sound off; Home returns to landing. Demo mode sweep hides the hint. Camera-denied panel Home and Play with mouse work. AudioWorklet logged `/audio/karplus-processor.js` in production preview.
 - Choice made: direct `/#app` shows a small start screen (Open camera / Play with mouse) so audio and camera start from a gesture. Reset harp lives in Settings. Hints appear as plain white text in a black bordered box at lower centre.
 
 Checks run: `npm run typecheck` (0), `npm run test` (25 files, 201 tests), `npm run build` (0), production preview smoke tests in headless Chromium.
+
+## Phase 7: Final check and report — done
+
+Tested the production build (`npm run build`, preview on `127.0.0.1:4174`) in headless Chromium (Playwright) with a fake camera. Automated checks: 245 total, 245 passed, 0 failed. One issue was found and fixed during the pass: range inputs inherited a computed colour `rgb(16, 16, 16)`; `input[type="range"]` now sets explicit white `color` and border in `src/styles/theme.css`. The pass was rerun after the fix. Deleted the unused `src/render/bloom.ts` dead blur code.
+
+Checklist results at 360x640, 412x915, 768x1024 and 1366x768 (landing and camera instrument):
+
+- [x] Nothing overlaps or is cut off; `100dvh`, top/bottom strips, hint and panels fit; safe-area insets are applied in CSS (headless reports 0 insets).
+- [x] No horizontal or vertical scrolling; all visible text is at least 13px.
+- [x] Every button works by mouse, touch and keyboard: How to play (button, Escape, outside), Help and Settings (button, Escape, outside, Close), Clear all / Undo clear (and 5 s revert), Record (`Stop 0:0x` then `Record`), Sound on/off, sliders, Undo, Reset harp, Full screen, Home, camera-denied Home/Try again/Play with mouse, direct `/#app` gate, and keyboard `Space`, `R`, `U`, `Enter`, `Tab` focus outline.
+- [x] Only black, white, `#A6A6A6`, `#333333` and the allowed `#D9D9D9` hover were found in computed colours (plus translucent black overlays). No gradients, shadows, blur filters, corners over 2px, monospace, ALL CAPS, `·`, arrows in buttons, emoji, or offset-position landing bodies.
+- [x] Camera canvas pixels are grayscale (100% of sampled pixels within 2 RGB levels) and darkened (mean around 40–50/255 with the fake feed).
+- [x] No HUD, FPS, badge, live-tracking panel, 24-note strip, welcome dialog, theme button or coloured dots in normal view. Telemetry appears only with `?debug=1`.
+- [x] AudioWorklet production asset returned HTTP 200 and logged `[HoloHarp] AudioWorklet ready: /audio/karplus-processor.js`.
+- [x] Reduced motion makes a crossed landing string change opacity only (`transform: none`).
+- [x] `npm run typecheck`, `npm run test` (25 files, 201 tests), `npm run build` all exit 0.
+
+### Not done
+
+- I did not listen to the sound; I can only confirm the audio graph loads without errors and the existing tuning/decay/level tests pass.
+- I did not test real hands or a real camera; the fake camera gave no hands, so live hand tracking, pinch stretch and pinch-hold delete still need a human check.
+- I did not test on a real phone, so actual notch safe-area insets, iOS Safari autoplay and real touch gestures need a human check.
+- I did not merge, push or deploy anything. All work is committed only on `night-fix`.
+
+### Choices made for you
+
+- Direct `/#app` opens a small start gate (`Open camera` / `Play with mouse`) so camera and audio start from a gesture instead of mounting silently.
+- Instrument hints sit in a black box with a 1px `--grey-line` border at the lower centre so they stay readable over strings.
+- Settings contains Reverb, Brightness, Pinch, Undo, Reset harp, Full screen and Close; Reset harp restores the default 8-string harp and shows a short notice.
+- Deleted modules/tests for intentionally removed UI (HUD, scale strip, onboarding/welcome, old controls, theme persistence, ambient landing preview). Existing audio, gesture, scale and engine tests were kept and still pass.
+- The old untracked PNGs in the repo root were left untouched and not committed.
+
+### Screenshots
+
+Saved in `screenshots/phase7/` (committed on `night-fix`):
+
+- `landing-360x640.png`, `landing-412x915.png`, `landing-768x1024.png`, `landing-1366x768.png`
+- `instrument-360x640.png`, `instrument-412x915.png`, `instrument-768x1024.png`, `instrument-1366x768.png`
+- `instrument-demo-360x640.png`, `instrument-help-360x640.png`, `instrument-settings-360x640.png`, `howto-360x640.png`, `camera-denied-360x640.png`
+
+### Hand and listening checks for you
+
+1. Open the landing page in a real browser, click `Open camera`, allow camera access. Confirm the hints go `Allow camera access to begin` -> `Loading hand tracking` -> `Show your hand to the camera`, then the instrument appears with 8 strings and a mirrored grayscale camera about 40% bright.
+2. Cross a landing string with the pointer/finger: it should vibrate, turn fully white, settle in about 600 ms, and play its note after the first tap/click. Check `How to play` opens and closes by button, Escape and outside click.
+3. Show one hand: thin white hand lines and a solid 8px white index dot. Sweep the index fingertip across strings: one note per crossing, each string in order, faster sweep louder and brighter, resting/sliding silent.
+4. Pinch thumb and index on both hands and pull apart slowly: dashed white line, note name beside it, release keeps the string and plays it. Check a very short pull is discarded, and pulling shorter than 15% of the screen width makes no string. Create a string with the 8 pre-made strings still on screen.
+5. Hold a pinch on one string for about 600 ms to delete it. Use `Clear all`, then `Undo clear` within 5 s; open Settings and try `Undo`, `Reset harp`, `Full screen` and the three sliders; check resize, rotation and full screen keep strings in place; at 12 strings confirm the limit notice.
+6. On a phone: test `Play with touch`, portrait and landscape, safe areas around notches, and stretch/delete gestures.
+7. Listen: pre-made strings sound immediately without creating one; notes match C major pentatonic C3–C6; low notes sustain about 3.5 s and high notes about 1.2 s; softer plucks are mellower; no clicks on retrigger or mute; reverb, brightness and pinch sliders have a clear effect; `Record` captures a clip with sound; `Sound off` is silent.
+8. Block camera access in browser settings and reload: confirm the allow instructions, `Try again` (after allowing) and `Play with mouse` work.
+
+Branch commits: `d4da7b2` (Phase 1 record), `ab0a391` (Phase 2), `a1cfe6b` (Phase 3 record), `ac1c589` (Phase 4), `0df7e21` (Phase 5), `aa3365e` (Phase 6), plus the Phase 7 commit.
