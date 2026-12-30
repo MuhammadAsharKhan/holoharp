@@ -81,25 +81,38 @@ export class Onboarding {
 
   /** Show the modal if not previously dismissed. Call once at startup. */
   showIfNeeded(): void {
-    if (localStorage.getItem(STORAGE_KEY) === '1') return
+    try {
+      if (localStorage.getItem(STORAGE_KEY) === '1') return
+    } catch {
+      // Storage may be disabled in private browsing or embedded contexts;
+      // onboarding should still work for this visit.
+    }
     this.renderStep()
     this.modal.removeAttribute('hidden')
   }
 
-  /** Hide the modal. */
+  /** Hide the full-screen overlay. */
   hide(): void {
     this.modal.setAttribute('hidden', '')
   }
 
-  /** Dismiss and persist. Called when a string is first created. */
+  /** Dismiss immediately, then persist when storage is available. */
   dismiss(): void {
-    localStorage.setItem(STORAGE_KEY, '1')
     this.hide()
+    try {
+      localStorage.setItem(STORAGE_KEY, '1')
+    } catch {
+      // The modal is still dismissed for this visit even if persistence fails.
+    }
   }
 
   /** Reopen the modal (e.g. from Help button). */
   reopen(): void {
-    localStorage.removeItem(STORAGE_KEY)
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // Reopening does not depend on storage being available.
+    }
     this.currentStep = 0
     this.renderStep()
     this.modal.removeAttribute('hidden')

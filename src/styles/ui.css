@@ -451,6 +451,12 @@ canvas#main-canvas {
   backdrop-filter: blur(4px);
 }
 
+/* The overlay itself receives the hidden attribute when Start or Skip is
+   clicked. Override the display:flex rule above so native hidden works. */
+.modal-overlay[hidden] {
+  display: none !important;
+}
+
 .modal {
   position: relative;
   width: min(92vw, 420px);
