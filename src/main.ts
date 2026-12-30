@@ -30,11 +30,14 @@ import {
   AUDIO_COMMIT_NOTE_VOLUME,
   AUDIO_PREVIEW_TICK_BRIGHTNESS,
   AUDIO_PREVIEW_TICK_VOLUME,
+  CLEAR_UNDO_OFFER_MS,
   DETECTION_INTERVAL_DESKTOP_LOW_MS,
   DETECTION_INTERVAL_MOBILE_LOW_MS,
   DETECTION_INTERVAL_MOBILE_MS,
   PINCH_OFF_RATIO,
   PINCH_ON_RATIO,
+  STRING_LIMIT_NOTICE_MS,
+  STRING_MAX_COUNT,
 } from './config/feel';
 import { FeelPanel } from './ui/feelPanel';
 import './styles/theme.css';
@@ -55,6 +58,7 @@ const APP_HTML = `
   </div>
   <div class="top-right">
     <button id="exit-btn" class="icon-btn" aria-label="Home / Exit instrument">← Home</button>
+    <button id="clear-all-btn" class="icon-btn" aria-label="Clear all strings">Clear all</button>
     <button id="help-btn" class="icon-btn" aria-label="Help / Onboarding">?</button>
     <div id="record-indicator" class="record-indicator" role="status" aria-live="polite" hidden>
       <span class="record-dot" aria-hidden="true"></span>
@@ -70,6 +74,12 @@ const APP_HTML = `
 </div>
 
 <div id="live-hint" class="live-hint" role="status" aria-live="polite" hidden></div>
+<div id="clear-toast" class="clear-toast" role="status" hidden>
+  <span class="clear-toast-text">All strings cleared</span>
+  <button id="clear-undo-btn" class="toast-btn" type="button">Undo</button>
+  <button id="clear-reset-btn" class="toast-btn" type="button">Reset harp</button>
+</div>
+<div id="app-notice" class="app-notice" role="status" aria-live="polite" hidden></div>
 <div id="hand-status" class="hand-status" role="status" aria-live="polite" hidden></div>
 <div id="audio-hint" class="audio-hint" role="status" aria-live="polite" hidden>Tap once to enable sound</div>
 <div id="onboarding-container"></div>
@@ -261,7 +271,7 @@ const handleKeyboard = (e: KeyboardEvent): void => {
   if (e.key === 'U') {
     engine.undoLastString()
   } else if (e.key === 'R') {
-    engine.clearStrings()
+    performClearAll()
   } else if (e.key === '1' || e.key === '2' || e.key === '3') {
     // In demo mode, keys 1-8 play notes directly.
     if (demoMode?.getEnabled()) {
@@ -411,6 +421,43 @@ function resetHarpToDefault(): void {
   engine.resetToHarp(measureHarpInsets())
   renderer?.clearEffects()
   hud?.setStringsCount(engine.stringCount)
+}
+
+// ---- Clear-all toast + transient notices ----
+let clearToastTimer: number | undefined
+let appNoticeTimer: number | undefined
+
+function hideClearToast(): void {
+  if (clearToastTimer !== undefined) {
+    window.clearTimeout(clearToastTimer)
+    clearToastTimer = undefined
+  }
+  document.getElementById('clear-toast')?.setAttribute('hidden', 'true')
+}
+
+/** Clear every string, then offer Undo / Reset harp for CLEAR_UNDO_OFFER_MS. */
+function performClearAll(): void {
+  if (!engine) return
+  engine.clearStrings()
+  renderer?.clearEffects()
+  hud?.setStringsCount(0)
+  const toast = document.getElementById('clear-toast')
+  if (!toast) return
+  toast.removeAttribute('hidden')
+  if (clearToastTimer !== undefined) window.clearTimeout(clearToastTimer)
+  clearToastTimer = window.setTimeout(hideClearToast, CLEAR_UNDO_OFFER_MS)
+}
+
+function showAppNotice(text: string): void {
+  const el = document.getElementById('app-notice')
+  if (!el) return
+  el.textContent = text
+  el.removeAttribute('hidden')
+  if (appNoticeTimer !== undefined) window.clearTimeout(appNoticeTimer)
+  appNoticeTimer = window.setTimeout(() => {
+    el.setAttribute('hidden', 'true')
+    appNoticeTimer = undefined
+  }, STRING_LIMIT_NOTICE_MS)
 }
 
 /** Update the plain warning when hands are absent, too close, or cut off. */
@@ -583,8 +630,7 @@ export async function startApp(demo: boolean): Promise<void> {
       tracker?.setPinchThresholds(pinchOn, pinchOn + 0.1)
     },
     onClear: () => {
-      engine?.clearStrings()
-      hud?.setStringsCount(0)
+      performClearAll()
     },
     onResetHarp: () => {
       resetHarpToDefault()
@@ -854,6 +900,9 @@ export async function startApp(demo: boolean): Promise<void> {
       renderer?.clearEffects()
       hud?.setStringsCount(0)
     },
+    onStringLimit: function () {
+      showAppNotice(`String limit (${STRING_MAX_COUNT}) — oldest string removed`)
+    },
     onPluck: function (event) {
       liveHint?.dismiss()
       const noteName = event.noteName
@@ -968,6 +1017,29 @@ export async function startApp(demo: boolean): Promise<void> {
   // had no listener at all — it was completely dead.
   document.getElementById('help-btn')?.addEventListener('click', () => {
     onboarding?.reopen()
+  })
+
+  // Top-bar "Clear all": one tap empties the canvas, then offers Undo
+  // (restores the cleared strings) and Reset harp for a few seconds.
+  document.getElementById('clear-all-btn')?.addEventListener('click', () => {
+    performClearAll()
+  })
+  document.getElementById('clear-undo-btn')?.addEventListener('click', () => {
+    const restored = engine?.undoClear() ?? 0
+    hideClearToast()
+    if (restored > 0) {
+      hud?.setStringsCount(engine?.stringCount ?? 0)
+      showAppNotice(`Undone — ${restored} string${restored === 1 ? '' : 's'} restored`)
+    }
+  })
+  document.getElementById('clear-reset-btn')?.addEventListener('click', () => {
+    hideClearToast()
+    resetHarpToDefault()
+    hud?.addEvent({
+      type: 'stringCreated',
+      text: 'harp → reset to 8 strings',
+      now: performance.now(),
+    })
   })
 
   // Start render loop
@@ -1154,6 +1226,11 @@ export async function stopApp(): Promise<void> {
   perfGuard = null
   feelPanel?.dispose()
   feelPanel = null
+  hideClearToast()
+  if (appNoticeTimer !== undefined) {
+    window.clearTimeout(appNoticeTimer)
+    appNoticeTimer = undefined
+  }
 
   startLanding()
 }

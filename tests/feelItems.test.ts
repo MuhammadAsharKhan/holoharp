@@ -239,3 +239,125 @@ describe('item 3: stretch survives noise, releases deliberately, saves long stri
     expect(record.p2.x).toBeLessThan(0.88)
   })
 })
+
+describe('item 4: create/remove strings with pre-made strings present', () => {
+  const A = { x: 0.2, y: 0.5 }
+  const B = { x: 0.7, y: 0.5 }
+  const B2 = { x: 0.75, y: 0.5 }
+
+  /** One full create cycle: open hands -> pinch stretch -> release commit. */
+  function createString(engine: StringCreationEngine, now: { t: number }): void {
+    let t = now.t
+    engine.update([hand(0, false, A), hand(1, false, B)], [], t); t += 50
+    engine.update([hand(0, true, A), hand(1, true, B)], [], t); t += 50
+    engine.update([hand(0, true, A), hand(1, true, B2)], [], t); t += 50
+    engine.update([hand(0, false, A), hand(1, false, B2)], [], t); t += 50
+    engine.update([hand(0, false, A), hand(1, false, B2)], [], t + 200)
+    now.t = t + 250
+  }
+
+  it('creates a string while the pre-made harp is on screen', () => {
+    const { engine, created } = makeEngine()
+    engine.resetToHarp()
+    const before = engine.stringCount
+    expect(before).toBeGreaterThan(0)
+
+    const now = { t: 1000 }
+    createString(engine, now)
+
+    expect(engine.stringCount).toBe(before + 1)
+    expect(created).toHaveLength(1)
+  })
+
+  it('starts a stretch from IDLE even when both hands are already pinching', () => {
+    const { engine } = makeEngine()
+    // No open-hand frame first: the user pinches immediately on launch.
+    engine.update([hand(0, true, A), hand(1, true, B)], [], 1000)
+    engine.update([hand(0, true, A), hand(1, true, B2)], [], 1050)
+    engine.update([hand(0, false, A), hand(1, false, B2)], [], 1100)
+    engine.update([hand(0, false, A), hand(1, false, B2)], [], 1300)
+    expect(engine.stringCount).toBe(1)
+  })
+
+  it('pinch-and-hold deletes a single string in IDLE (fresh harp session)', () => {
+    const { engine, deleted } = makeEngine()
+    engine.resetToHarp()
+    const before = engine.stringCount
+    const target = engine.allStrings[0]!
+    const mx = (target.p1.x + target.p2.x) / 2
+    const my = (target.p1.y + target.p2.y) / 2
+    const pinchPoint = { x: mx, y: my }
+
+    // Hold starts; progress is exposed for the ring.
+    engine.update([hand(1, true, pinchPoint)], [], 1000)
+    expect(engine.deleteProgress).not.toBeNull()
+    expect(engine.deleteProgress!.progress).toBe(0)
+
+    // Still holding before the threshold: nothing deleted yet.
+    engine.update([hand(1, true, pinchPoint)], [], 1200)
+    expect(engine.stringCount).toBe(before)
+
+    // Past 600 ms: the string is gone.
+    engine.update([hand(1, true, pinchPoint)], [], 1700)
+    expect(engine.stringCount).toBe(before - 1)
+    expect(deleted).toContain(target.id)
+  })
+
+  it('clearStrings + undoClear restores every cleared string once', () => {
+    const { engine } = makeEngine()
+    engine.resetToHarp()
+    engine.clearStrings()
+    expect(engine.stringCount).toBe(0)
+
+    const restored = engine.undoClear()
+    expect(restored).toBeGreaterThan(0)
+    expect(engine.stringCount).toBe(restored)
+
+    // Snapshot is consumed: a second undo restores nothing.
+    expect(engine.undoClear()).toBe(0)
+    expect(engine.stringCount).toBe(restored)
+  })
+
+  it('restored strings keep geometry, note and harp slot', () => {
+    const { engine } = makeEngine()
+    engine.resetToHarp()
+    const before = engine.allStrings.map((s) => ({
+      p1: s.p1, p2: s.p2, noteIndex: s.noteIndex, frequency: s.frequency,
+      noteName: s.noteName, harpSlot: s.harpSlot,
+    }))
+    engine.clearStrings()
+    engine.undoClear()
+    const after = engine.allStrings
+    expect(after).toHaveLength(before.length)
+    for (let i = 0; i < before.length; i++) {
+      expect(after[i]!.p1).toEqual(before[i]!.p1)
+      expect(after[i]!.p2).toEqual(before[i]!.p2)
+      expect(after[i]!.noteIndex).toBe(before[i]!.noteIndex)
+      expect(after[i]!.frequency).toBe(before[i]!.frequency)
+      expect(after[i]!.harpSlot).toBe(before[i]!.harpSlot)
+    }
+  })
+
+  it('reports the 12-string limit instead of evicting silently', () => {
+    let limitNotices = 0
+    const created: StringRecord[] = []
+    const engine = new StringCreationEngine({
+      canvasWidth: 390,
+      canvasHeight: 844,
+      onStringCreated: (r) => created.push(r),
+      onStringLimit: () => { limitNotices += 1 },
+    })
+    engine.resetToHarp()
+    const now = { t: 1000 }
+    // 8 harp + 4 created = 12 (at capacity, no eviction yet).
+    for (let i = 0; i < 4; i++) createString(engine, now)
+    expect(engine.stringCount).toBe(12)
+    expect(limitNotices).toBe(0)
+
+    // The 13th string evicts the oldest and says so.
+    createString(engine, now)
+    expect(engine.stringCount).toBe(12)
+    expect(limitNotices).toBe(1)
+    expect(created.length).toBeGreaterThanOrEqual(5)
+  })
+})

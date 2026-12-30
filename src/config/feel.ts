@@ -94,6 +94,12 @@ export let STRING_DELETE_RADIUS = 28 / 720
 /** Strings: FIFO capacity of the string store. */
 export let STRING_MAX_COUNT = 12
 
+/** ms: how long the Undo / Reset harp offer stays visible after Clear all. */
+export let CLEAR_UNDO_OFFER_MS = 5000
+
+/** ms: how long the transient "string limit" notice stays visible. */
+export let STRING_LIMIT_NOTICE_MS = 2500
+
 // ---- Hit testing ----
 
 /** Short sides: fingertip distance from a string that shows the hover glint. */
@@ -497,6 +503,8 @@ for (const [key, get, set] of [
   ['STRING_DELETE_HOLD_MS', () => STRING_DELETE_HOLD_MS, (v: number) => { STRING_DELETE_HOLD_MS = v }],
   ['STRING_DELETE_RADIUS', () => STRING_DELETE_RADIUS, (v: number) => { STRING_DELETE_RADIUS = v }],
   ['STRING_MAX_COUNT', () => STRING_MAX_COUNT, (v: number) => { STRING_MAX_COUNT = v }],
+  ['CLEAR_UNDO_OFFER_MS', () => CLEAR_UNDO_OFFER_MS, (v: number) => { CLEAR_UNDO_OFFER_MS = v }],
+  ['STRING_LIMIT_NOTICE_MS', () => STRING_LIMIT_NOTICE_MS, (v: number) => { STRING_LIMIT_NOTICE_MS = v }],
   ['HOVER_RADIUS', () => HOVER_RADIUS, (v: number) => { HOVER_RADIUS = v }],
   ['DELETE_PROGRESS_RADIUS_PX', () => DELETE_PROGRESS_RADIUS_PX, (v: number) => { DELETE_PROGRESS_RADIUS_PX = v }],
   ['DELETE_PROGRESS_WIDTH_PX', () => DELETE_PROGRESS_WIDTH_PX, (v: number) => { DELETE_PROGRESS_WIDTH_PX = v }],

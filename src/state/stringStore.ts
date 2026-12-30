@@ -27,12 +27,19 @@ export class StringStore {
   }
   private onRemove: ((id: string) => void) | undefined
   private onClearAll: (() => void) | undefined
+  private onEvict: ((id: string) => void) | undefined
 
   /** Optional listeners fired whenever a string leaves the store
-   *  (delete, undo, FIFO eviction, clear) so render effects can be retired. */
-  setListeners(onRemove: ((id: string) => void) | undefined, onClearAll: (() => void) | undefined): void {
+   *  (delete, undo, FIFO eviction, clear) so render effects can be retired.
+   *  `onEvict` fires only for capacity eviction so the UI can say so. */
+  setListeners(
+    onRemove: ((id: string) => void) | undefined,
+    onClearAll: (() => void) | undefined,
+    onEvict?: ((id: string) => void) | undefined,
+  ): void {
     this.onRemove = onRemove
     this.onClearAll = onClearAll
+    this.onEvict = onEvict
   }
 
   /** Create a new string with given endpoints and note. */
@@ -52,6 +59,7 @@ export class StringStore {
       if (firstKey !== undefined) {
         this.strings.delete(firstKey)
         this.onRemove?.(firstKey)
+        this.onEvict?.(firstKey)
       }
     }
 
@@ -129,6 +137,20 @@ export class StringStore {
       this.strings.delete(lastKey)
       this.onRemove?.(lastKey)
     }
+  }
+
+  /** Put previously cleared strings back (Undo after Clear all). Records get
+   *  fresh ids so they can never collide with strings created since the
+   *  clear; capacity is respected — overflow records are dropped. */
+  restoreStrings(records: ReadonlyArray<StringRecord>): number {
+    let restored = 0
+    for (const record of records) {
+      if (this.strings.size >= this.maxCount) break
+      const id = `s${this.nextId++}`
+      this.strings.set(id, { ...record, id })
+      restored += 1
+    }
+    return restored
   }
 
   get allStrings(): ReadonlyArray<StringRecord> {

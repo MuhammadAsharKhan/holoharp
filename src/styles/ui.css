@@ -527,8 +527,70 @@ canvas#main-canvas {
 
 .live-hint[hidden],
 .hand-status[hidden],
-.audio-hint[hidden] {
+.audio-hint[hidden],
+.clear-toast[hidden],
+.app-notice[hidden] {
   display: none !important;
+}
+
+/* ---- Clear-all toast + transient notices ---- */
+.clear-toast {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(188px + env(safe-area-inset-top, 0px));
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 12px;
+  border: 1px solid rgba(103, 232, 249, 0.35);
+  border-radius: 14px;
+  background: rgba(12, 20, 38, 0.9);
+  color: var(--text, #e7ecf7);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.clear-toast-text {
+  white-space: nowrap;
+}
+
+.toast-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 14px;
+  border: 1px solid var(--accent, #67e8f9);
+  border-radius: 10px;
+  background: rgba(103, 232, 249, 0.12);
+  color: var(--accent, #67e8f9);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.toast-btn:focus-visible {
+  outline: 2px solid var(--accent, #67e8f9);
+  outline-offset: 2px;
+}
+
+.app-notice {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(240px + env(safe-area-inset-top, 0px));
+  z-index: 30;
+  max-width: calc(100vw - 32px);
+  padding: 7px 14px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  border-radius: 999px;
+  background: rgba(12, 20, 38, 0.82);
+  color: var(--amber, #ffbf69);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+  box-sizing: border-box;
 }
 
 /* ---- Onboarding modal ---- */

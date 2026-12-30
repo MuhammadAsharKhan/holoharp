@@ -110,6 +110,8 @@ export interface StringCreationEngineOptions {
   onStringDeleted?: (id: string) => void
   /** Called when all strings are cleared. */
   onCleared?: () => void
+  /** Called when a new string evicts the oldest one at the string limit. */
+  onStringLimit?: () => void
   /** Called when the stretch preview note changes (for a soft preview tick). */
   onPreviewNote?: (event: PreviewNoteEvent) => void
   /** Called for pluck events. */
@@ -185,6 +187,8 @@ export class StringCreationEngine {
   /** Per-hand pinch-hold candidate for deleting one string. */
   private deleteHolds = new Map<number, DeleteHold>()
   private deleteProgressState: DeleteProgress | null = null
+  /** Strings removed by the last clearStrings(), restorable via undoClear(). */
+  private clearedSnapshot: ReadonlyArray<StringRecord> | null = null
   /** Last measured top/bottom/side clearances used to lay out the ready harp. */
   private harpInsets: HarpInsets = { topPx: 0, bottomPx: 0, sidePx: 0 }
 
@@ -213,6 +217,9 @@ export class StringCreationEngine {
         this.deleteHolds.clear()
         this.deleteProgressState = null
         this.options.onCleared?.()
+      },
+      () => {
+        this.options.onStringLimit?.()
       },
     )
   }
@@ -352,9 +359,20 @@ export class StringCreationEngine {
     this.store.undoLastString()
   }
 
-  /** Clear all fixed strings (the dock's Clear action leaves the canvas empty). */
+  /** Clear all fixed strings; the result can be restored with undoClear(). */
   clearStrings(): void {
+    this.clearedSnapshot = this.store.allStrings
     this.store.clearStrings()
+  }
+
+  /** Restore the strings removed by the most recent clearStrings().
+   *  Returns how many were restored (0 when there is nothing to undo). */
+  undoClear(): number {
+    const snapshot = this.clearedSnapshot
+    this.clearedSnapshot = null
+    if (snapshot === null || snapshot.length === 0) return 0
+    const restored = this.store.restoreStrings(snapshot)
+    return restored
   }
 
   /** Call this each frame with detected hands and pinch states. */
@@ -399,28 +417,22 @@ export class StringCreationEngine {
           this.resetStretchTracking()
           this.resetDeleteHolds()
           this.state = 'ARMED'
+        } else if (pinchingHandIds.length >= 2) {
+          // Two hands already gripping must still create a string — waiting
+          // for an open-hand ARMED frame first would deadlock creation.
+          this.beginStretch(hands, now)
+        } else {
+          // A single pinch-hold deletes one string in any non-stretch state.
+          this.updateDeleteHolds(hands, now)
         }
         break
       }
 
       case 'ARMED': {
         if (pinchingHandIds.length >= 2) {
-          const sorted = pinchingHandIds.slice().sort()
-          const hand0Id = sorted[0]!
-          const hand1Id = sorted[1]!
-          this.handSlots.set(hand0Id, 0)
-          this.handSlots.set(hand1Id, 1)
-          this.resetStretchTracking()
-          this.resetDeleteHolds()
-          this.state = 'STRETCHING'
-
-          const initial0 = this.getHandPinchPoint(hand0Id, hands)
-          const initial1 = this.getHandPinchPoint(hand1Id, hands)
-          if (initial0 && initial1) {
-            this.recordStretchSample(hand0Id, initial0, now)
-            this.recordStretchSample(hand1Id, initial1, now)
-            this.updateStretchState(initial0, initial1)
-          }
+          this.beginStretch(hands, now)
+        } else {
+          this.updateDeleteHolds(hands, now)
         }
         break
       }
