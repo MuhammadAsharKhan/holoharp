@@ -56,29 +56,46 @@ export class Landing {
   }
 
   private wireButtons(): void {
-    const launchBtn = this.container.querySelector<HTMLButtonElement>('[data-action="launch"]')
-    const demoBtn = this.container.querySelector<HTMLButtonElement>('[data-action="demo"]')
+    const launchControls = this.container.querySelectorAll<HTMLElement>('[data-action="launch"]')
+    const demoControls = this.container.querySelectorAll<HTMLElement>('[data-action="demo"]')
     const manualLink = this.container.querySelector<HTMLAnchorElement>('[data-action="manual"]')
     const controlsLink = this.container.querySelector<HTMLAnchorElement>('[data-action="controls"]')
+    const homeLink = this.container.querySelector<HTMLAnchorElement>('.wordmark')
+    const manualTarget = this.container.querySelector<HTMLElement>('#how-to-play')
+    const controlsTarget = this.container.querySelector<HTMLElement>('#controls')
+    const homeTarget = this.container.querySelector<HTMLElement>('#home')
 
-    launchBtn?.addEventListener('click', (e) => {
-      e.preventDefault()
-      this.callbacks.onLaunch()
+    launchControls.forEach((control) => {
+      control.addEventListener('click', (e) => {
+        e.preventDefault()
+        this.callbacks.onLaunch()
+      })
     })
 
-    demoBtn?.addEventListener('click', (e) => {
-      e.preventDefault()
-      this.callbacks.onDemoMode()
+    demoControls.forEach((control) => {
+      control.addEventListener('click', (e) => {
+        e.preventDefault()
+        this.callbacks.onDemoMode()
+      })
     })
 
     manualLink?.addEventListener('click', (e) => {
       e.preventDefault()
-      manualLink.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      manualTarget?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
 
     controlsLink?.addEventListener('click', (e) => {
       e.preventDefault()
-      controlsLink.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      controlsTarget?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+
+    homeLink?.addEventListener('click', (e) => {
+      e.preventDefault()
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      } else {
+        homeTarget?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
     })
 
     // Dismiss any startup error banner action buttons (defensive).
@@ -193,7 +210,7 @@ const LANDING_HTML = `
           <svg viewBox="0 0 420 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Instrument view: camera viewport with two pinched hands and a stretched string">
             <!-- Camera viewport frame -->
             <rect x="20" y="20" width="380" height="230" fill="none" stroke="var(--lp-ink)" stroke-width="2" rx="8"/>
-            <rect x="30" y="32" width="110" height="22" fill="var(--lp-ink)" rx="4"/>
+            <rect x="30" y="32" width="110" height="22" fill="var(--lp-panel)" rx="4"/>
             <circle cx="65" cy="43" r="3" fill="var(--lp-ink)"/>
 
             <!-- Left hand outline -->

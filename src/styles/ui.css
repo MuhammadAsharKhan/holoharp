@@ -1075,6 +1075,15 @@ canvas#main-canvas {
   }
 }
 
+/* ---- Camera startup loading state ---- */
+.loading-screen strong {
+  color: var(--text);
+}
+
+.loading-screen p {
+  color: var(--text-dim);
+}
+
 /* ---- Debug-only telemetry (?debug=1) ----
    The perf pill, title badge and live-tracking feed are hidden in normal
    view; html[data-debug] (set by main.ts) restores them. */

@@ -13,30 +13,34 @@
   --lp-ink: #141413;
   --lp-ink-soft: #5C5852;
   --lp-hairline: #D6D0C4;
+  --lp-panel: #E8E2D8;
   --lp-accent: #D94826;
   --lp-accent-hover: #B33A1F;
   --lp-font-serif: Georgia, "Times New Roman", "Liberation Serif", serif;
   --lp-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --lp-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--lp-paper);
+  color: var(--lp-ink);
 }
 
 /* ---- Base ---- */
-[data-view="landing"] html,
-[data-view="landing"] body {
+html[data-view="landing"],
+html[data-view="landing"] body {
   margin: 0;
   background: var(--lp-paper);
   color: var(--lp-ink);
   font-family: var(--lp-font-sans);
   font-size: 15px;
   line-height: 1.55;
-  height: 100%;
+  height: auto;
+  min-height: 100%;
   width: 100%;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
-[data-view="landing"] body {
-  overflow-y: auto;
+html[data-view="landing"] body {
+  overflow-y: visible;
 }
 
 [data-view="landing"] * {
@@ -260,6 +264,8 @@
 }
 
 [data-view="landing"] .figure-svg {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;

@@ -44,7 +44,7 @@ const mockTracker = {
   count: 0,
 }
 
-function makeEl(kind: 'canvas' | 'video' | 'div' | 'button' | 'a' = 'div'): any {
+function makeEl(kind: 'canvas' | 'video' | 'div' | 'button' | 'a' | 'section' | 'header' = 'div'): any {
   const listeners: Record<string, Array<(e: any) => void>> = {}
   let inner = ''
   const obj: any = {
@@ -73,6 +73,7 @@ function makeEl(kind: 'canvas' | 'video' | 'div' | 'button' | 'a' = 'div'): any 
     append: vi.fn(),
     appendChild: vi.fn(),
     querySelector: vi.fn(() => null),
+    querySelectorAll: vi.fn(() => []),
     scrollIntoView: vi.fn(),
     focus: vi.fn(),
   }
@@ -324,6 +325,10 @@ function makeContainer(): any {
   const launch = makeEl('button')
   const demo = makeEl('button')
   const manual = makeEl('a')
+  const manualTarget = makeEl('section')
+  const controlsTarget = makeEl('section')
+  const homeTarget = makeEl('header')
+  const home = makeEl('a')
   const canvas = makeEl('canvas')
   return {
     get innerHTML(): string {
@@ -336,8 +341,17 @@ function makeContainer(): any {
       if (sel === '[data-action="launch"]') return launch
       if (sel === '[data-action="demo"]') return demo
       if (sel === '[data-action="manual"]') return manual
+      if (sel === '.wordmark') return home
+      if (sel === '#how-to-play') return manualTarget
+      if (sel === '#controls') return controlsTarget
+      if (sel === '#home') return homeTarget
       if (sel === '#ambient-preview') return canvas
       return null
+    }),
+    querySelectorAll: vi.fn((sel: string): any[] => {
+      if (sel === '[data-action="launch"]') return [launch]
+      if (sel === '[data-action="demo"]') return [demo]
+      return []
     }),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -370,7 +384,10 @@ describe('Landing module', () => {
     expect(onDemoMode).toHaveBeenCalledTimes(1)
 
     manual.dispatchEvent({ type: 'click', preventDefault: vi.fn() } as any)
-    expect(manual.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
+    expect(container.querySelector('#how-to-play').scrollIntoView).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'start',
+    })
 
     landing.unmount()
     expect(container.innerHTML).toBe('')

@@ -228,6 +228,10 @@ let trackerState: 'gpu' | 'cpu' | 'unknown' | 'not-ready' = 'unknown'
 // Camera stream (module scope so demo mode can release it).
 let stream: MediaStream | null = null
 
+// Monotonic token for in-flight startup. Cancel/Home or a new startApp bumps
+// this so late camera/permission/tracker promises cannot mount stale UI.
+let startupToken = 0
+
 // Theme
 let currentTheme: Theme = loadTheme()
 
@@ -578,6 +582,7 @@ export function startLanding(): void {
   const app = document.getElementById('app')!
   app.innerHTML = ''
   app.setAttribute('data-view', 'landing')
+  document.documentElement.setAttribute('data-view', 'landing')
   landing = new Landing(app, {
     onLaunch: () => { void startApp(false) },
     onDemoMode: () => { void startApp(true) },
@@ -595,6 +600,7 @@ export async function startApp(demo: boolean): Promise<void> {
   if (view === 'app') {
     await stopApp()
   }
+  const token = ++startupToken
   view = 'app'
   appRunning = true
   const epoch = ++loopEpoch
@@ -615,6 +621,40 @@ export async function startApp(demo: boolean): Promise<void> {
   const app = document.getElementById('app')!
   app.innerHTML = APP_HTML
   app.setAttribute('data-view', 'app')
+  document.documentElement.setAttribute('data-view', 'app')
+
+  // Camera startup shows a loading screen over the instrument shell until
+  // permission, video, and tracker loading finish. The onboarding dialog is
+  // created later and is only revealed once loading completes.
+  let loadingScreen: HTMLElement | null = null
+  let setLoadingText: (text: string) => void = () => {}
+  if (!demo) {
+    loadingScreen = document.createElement('div')
+    loadingScreen.className = 'startup-error loading-screen'
+    loadingScreen.setAttribute('role', 'status')
+    loadingScreen.setAttribute('aria-live', 'polite')
+    const title = document.createElement('strong')
+    title.textContent = 'Starting HoloHarp'
+    const status = document.createElement('p')
+    status.textContent = 'Allow camera access to begin.'
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.className = 'dock-btn'
+    cancel.textContent = 'Cancel'
+    cancel.addEventListener('click', (event) => {
+      event.stopPropagation()
+      void stopApp()
+    })
+    loadingScreen.append(title, status, cancel)
+    app.appendChild(loadingScreen)
+    setLoadingText = (text: string) => {
+      status.textContent = text
+    }
+  }
+  const hideLoadingScreen = (): void => {
+    if (loadingScreen) loadingScreen.hidden = true
+  }
+  const isStaleStartup = (): boolean => token !== startupToken || !appRunning
 
   canvas = document.getElementById('main-canvas') as HTMLCanvasElement
   video = document.getElementById('webcam') as HTMLVideoElement
@@ -623,6 +663,7 @@ export async function startApp(demo: boolean): Promise<void> {
   // Error handling
   const errorBanner = document.getElementById('error-banner')!
   if (!ctx) {
+    hideLoadingScreen()
     showError(errorBanner, 'Canvas rendering is unavailable in this browser.')
     return
   }
@@ -786,6 +827,7 @@ export async function startApp(demo: boolean): Promise<void> {
     // explicitly false (not undefined, which occurs in test environments).
     if (typeof navigator !== 'undefined' && window.isSecureContext === false) {
       cameraState = 'error'
+      hideLoadingScreen()
       showError(
         errorBanner,
         'Camera access requires a secure connection (HTTPS or localhost). ' +
@@ -804,6 +846,12 @@ export async function startApp(demo: boolean): Promise<void> {
     stream = null
     try {
       stream = await startCamera(video)
+      if (isStaleStartup()) {
+        stopCamera(stream)
+        stream = null
+        return
+      }
+      setLoadingText('Loading hand tracking')
       cameraState = 'active'
       cameraReady = true
       console.log(`[HoloHarp] Camera started: ${video.videoWidth}x${video.videoHeight}, readyState=${video.readyState}`)
@@ -819,11 +867,22 @@ export async function startApp(demo: boolean): Promise<void> {
       // as the video is ready — even before MediaPipe finishes loading.
       schedule(step)
     } catch (error) {
+      if (isStaleStartup()) return
       cameraState = 'error'
+      hideLoadingScreen()
       const message = error instanceof Error ? error.message : 'Camera startup failed.'
-      showError(errorBanner, message, 'Try Demo Mode', () => {
-        void startApp(true)
-      })
+      showError(
+        errorBanner,
+        message,
+        'Try again',
+        () => {
+          void startApp(false)
+        },
+        'Use Demo Mode',
+        () => {
+          void startApp(true)
+        },
+      )
       console.error('[HoloHarp] Camera error:', message)
       return
     }
@@ -835,6 +894,7 @@ export async function startApp(demo: boolean): Promise<void> {
       if (!cameraReady || video.readyState >= 2) return
       cameraReady = false
       cameraState = 'error'
+      hideLoadingScreen()
       showError(
         errorBanner,
         'Camera feed is not ready. Autoplay may have been blocked by the browser.',
@@ -869,21 +929,41 @@ export async function startApp(demo: boolean): Promise<void> {
   } catch {
     // Audio will unlock on the first interaction inside the app instead.
   }
+  if (isStaleStartup()) return
 
   // Initialize hand tracker — skipped entirely in demo mode (no camera, and
   // loading the MediaPipe model would be wasted bandwidth + a failure point).
   if (!demo) {
+    setLoadingText('Loading hand tracking')
     try {
       tracker = await HandTracker.create({ videoElement: video, initialMapping: mapping })
+      if (isStaleStartup()) {
+        tracker.close()
+        tracker = null
+        stopCamera(stream)
+        stream = null
+        return
+      }
       trackerState = tracker.delegateName
       console.log(`[HoloHarp] Hand tracker ready: delegate=${trackerState}, model=https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`)
     } catch (error) {
+      if (isStaleStartup()) return
       stopCamera(stream)
       stream = null
+      hideLoadingScreen()
       const message = error instanceof Error ? error.message : 'Hand tracking failed to initialize.'
-      showError(errorBanner, 'Hand tracking failed to initialize: ' + message, 'Use Demo Mode', () => {
-        void startApp(true)
-      })
+      showError(
+        errorBanner,
+        'Hand tracking failed to initialize: ' + message,
+        'Try again',
+        () => {
+          void startApp(false)
+        },
+        'Use Demo Mode',
+        () => {
+          void startApp(true)
+        },
+      )
       console.error('[HoloHarp] Tracker error:', message)
       return
     }
@@ -1166,9 +1246,10 @@ export async function startApp(demo: boolean): Promise<void> {
     if (appRunning) schedule(step)
   })
 
-  // First-timers get sequential live hints; detailed help stays behind ? / Help.
-  // Demo mode has no camera hands, so the hand-tracking hints do not apply.
+  // Loading is complete: reveal the instrument and (first visit) welcome modal.
+  hideLoadingScreen()
   if (!demo) {
+    onboarding?.showIfNeeded()
     liveHint?.showIfNeeded()
   }
 
@@ -1185,8 +1266,10 @@ export async function startApp(demo: boolean): Promise<void> {
  *  audio, disconnect the render loop, reset strings, and return to the landing
  *  page without a full page reload. */
 export async function stopApp(): Promise<void> {
+  startupToken += 1
   view = 'landing'
   location.hash = '#landing'
+  document.documentElement.setAttribute('data-view', 'landing')
 
   // 0. Kill the render loop: flag + epoch bump so any pending rAF callback
   //    exits instead of rescheduling itself.
@@ -1323,6 +1406,7 @@ function mountStartupGate(): void {
   const app = document.getElementById('app')!
   app.innerHTML = STARTUP_GATE_HTML
   app.setAttribute('data-view', 'landing')
+  document.documentElement.setAttribute('data-view', 'landing')
 
   const startBtn = app.querySelector<HTMLElement>('[data-action="start-camera"]')!
   const demoBtn = app.querySelector<HTMLElement>('[data-action="demo"]')!
