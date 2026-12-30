@@ -70,8 +70,8 @@ export let STRETCH_PINCH_RELAXED_OFF_RATIO = 0.5
 /** ms: grace period after a freeze before a new pinch can start a string. */
 export let REPINCH_GRACE_MS = 400
 
-/** Short sides: strings shorter than this are rejected and shown as too short while stretching. */
-export let STRING_LENGTH_MIN_SHORT_SIDES = 0.16
+/** Short sides: strings shorter than this (15% of the screen short side) are rejected and shown as too short while stretching. */
+export let STRING_LENGTH_MIN_SHORT_SIDES = 0.15
 
 /** Short sides: string length that maps to the lowest note (shorter valid strings map higher). */
 export let STRING_LENGTH_MAX_SHORT_SIDES = 0.85
