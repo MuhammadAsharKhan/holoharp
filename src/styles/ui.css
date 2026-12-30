@@ -507,8 +507,27 @@ canvas#main-canvas {
   color: #ffb3bd;
 }
 
+.audio-hint {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(148px + env(safe-area-inset-top, 0px));
+  z-index: 30;
+  max-width: calc(100vw - 32px);
+  padding: 7px 14px;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  border-radius: 999px;
+  background: rgba(12, 20, 38, 0.82);
+  color: var(--amber, #ffbf69);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
 .live-hint[hidden],
-.hand-status[hidden] {
+.hand-status[hidden],
+.audio-hint[hidden] {
   display: none !important;
 }
 

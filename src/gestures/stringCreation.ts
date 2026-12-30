@@ -461,13 +461,10 @@ export class StringCreationEngine {
 
         // Pluck detection stays wired here for any non-pinching fingertips;
         // pinching hands are excluded inside trackFingertips.
-        this.trackFingertips(hands, fingertips, now)
         break
       }
 
       case 'FROZEN': {
-        this.trackFingertips(hands, fingertips, now)
-
         if (nonPinchingHandIds.length >= 2) {
           this.sawBothHandsReleased = true
         }
@@ -481,6 +478,11 @@ export class StringCreationEngine {
         break
       }
     }
+
+    // Pluck detection runs in EVERY state — pre-made harp strings must be
+    // playable while the engine is IDLE/ARMED, not only while stretching.
+    // trackFingertips already excludes pinching hands internally.
+    this.trackFingertips(hands, fingertips, now)
   }
 
   /** Reset preview state and endpoint history. */

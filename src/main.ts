@@ -71,6 +71,7 @@ const APP_HTML = `
 
 <div id="live-hint" class="live-hint" role="status" aria-live="polite" hidden></div>
 <div id="hand-status" class="hand-status" role="status" aria-live="polite" hidden></div>
+<div id="audio-hint" class="audio-hint" role="status" aria-live="polite" hidden>Tap once to enable sound</div>
 <div id="onboarding-container"></div>
 <div id="error-banner" class="error-banner" role="alert" hidden></div>
 `;
@@ -107,11 +108,27 @@ function ensureAudioEngine(): ReturnType<typeof getAudioEngine> {
   return audioEngine
 }
 
+let audioInitPromise: Promise<void> | null = null
+
 /** Initialize and resume the audio engine (must be called from a user gesture). */
-async function initAudio(): Promise<void> {
-  const eng = ensureAudioEngine()
-  await eng.resume()
-  hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
+function initAudio(): Promise<void> {
+  audioInitPromise ??= (async () => {
+    const eng = ensureAudioEngine()
+    await eng.resume()
+    hud?.setAudioStatus({ muted: eng.isMuted, voiceCount: eng.activeVoiceCount })
+    refreshAudioHint()
+  })().catch((err: unknown) => {
+    audioInitPromise = null
+    throw err
+  })
+  return audioInitPromise
+}
+
+/** Show "Tap once to enable sound" while the context is still suspended. */
+function refreshAudioHint(): void {
+  if (!audioHintEl) return
+  const suspended = audioEngine?.isSuspended ?? true
+  audioHintEl.hidden = !suspended
 }
 
 /** Play a soft note (stretch preview tick or new-string commit). */
@@ -178,6 +195,7 @@ let controls: Controls | null = null
 let onboarding: Onboarding | null = null
 let liveHint: LiveHint | null = null
 let handStatusEl: HTMLElement | null = null
+let audioHintEl: HTMLElement | null = null
 let lastHandStatusMessage = ''
 
 // Phase 6 modules
@@ -427,6 +445,7 @@ const startAudioOnce = (): void => {
     } catch {
       // AudioContext unavailable — keep listeners for a later retry.
     }
+    refreshAudioHint()
   })
 }
 
@@ -655,6 +674,7 @@ export async function startApp(demo: boolean): Promise<void> {
   })
   liveHint = new LiveHint(document.getElementById('live-hint')!)
   handStatusEl = document.getElementById('hand-status')
+  audioHintEl = document.getElementById('audio-hint')
 
   // Small-screen detection drives DPR caps, lite rendering, and mobile HUD.
   refreshViewportFlags()
@@ -670,6 +690,15 @@ export async function startApp(demo: boolean): Promise<void> {
   // Mapping: defaults to 1280x720 until the camera reports real dimensions
   // (demo mode has no camera at all).
   mapping = createCoverFitMapping(canvas.width, canvas.height, 1280, 720)
+
+  // Unlock audio from THIS user gesture before any await that could outlive
+  // transient activation (the camera permission prompt or model download).
+  // The initAudio() call after camera startup reuses the cached ready promise.
+  void initAudio()
+    .catch(() => {
+      // Audio will unlock on the first interaction inside the app instead.
+    })
+    .finally(refreshAudioHint)
 
   // Start camera FIRST (skipped entirely in demo mode — no camera, no
   // permission prompt). Starting getUserMedia immediately on the Launch click
@@ -1119,6 +1148,8 @@ export async function stopApp(): Promise<void> {
   onboarding = null
   liveHint = null
   handStatusEl = null
+  audioHintEl = null
+  audioInitPromise = null
   lastHandStatusMessage = ''
   perfGuard = null
   feelPanel?.dispose()
