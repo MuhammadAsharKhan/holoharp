@@ -263,6 +263,12 @@ canvas#main-canvas {
   opacity: 0.9;
 }
 
+/* Author display rules beat the UA [hidden] style — restore it explicitly. */
+.icon-btn[hidden],
+.record-indicator[hidden] {
+  display: none !important;
+}
+
 /* ---- Record indicator (Phase 6) ---- */
 .record-indicator {
   display: flex;
@@ -704,6 +710,7 @@ canvas#main-canvas {
 }
 
 .modal-btn {
+  min-height: 44px;
   padding: 8px 16px;
   border: 1px solid rgba(103, 232, 249, 0.35);
   border-radius: 8px;
@@ -742,6 +749,7 @@ canvas#main-canvas {
     padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
     flex-wrap: nowrap;
     gap: 8px;
+    max-height: none;
   }
 
   .top-center {
@@ -763,6 +771,14 @@ canvas#main-canvas {
   .top-right {
     order: 2;
     flex: 0 0 auto;
+  }
+
+  /* Every top-bar touch target meets the 44 px minimum. */
+  .icon-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 6px 12px;
+    font-size: 12px;
   }
 
   /* Compact telemetry pill: single line, never a raw vertical block. */
@@ -793,15 +809,15 @@ canvas#main-canvas {
   .scale-strip {
     gap: 4px;
     padding: 3px 4px;
-    height: 36px;
+    height: auto;
     max-width: calc(100vw - 16px);
     -webkit-overflow-scrolling: touch;
   }
 
   .scale-cell {
-    width: 30px;
-    height: 30px;
-    font-size: 9px;
+    width: 44px;
+    height: 44px;
+    font-size: 11px;
   }
 
   .scale-cell .note-freq {
@@ -896,9 +912,9 @@ canvas#main-canvas {
   }
 
   .scale-cell {
-    width: 28px;
-    height: 28px;
-    font-size: 8px;
+    width: 44px;
+    height: 44px;
+    font-size: 10px;
   }
 
   .live-event .event-type {
@@ -1057,4 +1073,20 @@ canvas#main-canvas {
     width: auto;
     max-height: 55dvh;
   }
+}
+
+/* ---- Debug-only telemetry (?debug=1) ----
+   The perf pill, title badge and live-tracking feed are hidden in normal
+   view; html[data-debug] (set by main.ts) restores them. */
+html:not([data-debug]) .perf-pill,
+html:not([data-debug]) .badge,
+html:not([data-debug]) .live-tracking {
+  display: none !important;
+}
+
+/* ---- Record button active state (top bar) ---- */
+.icon-btn.recording {
+  border-color: #f87171;
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.12);
 }

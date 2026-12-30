@@ -276,6 +276,12 @@ export class StringCreationEngine {
     return created
   }
 
+  /** Update the measured bar clearances and reflow the harp strings. */
+  setHarpInsets(insets: HarpInsets): void {
+    this.harpInsets = { ...insets }
+    this.reflowHarp()
+  }
+
   /** Re-position the remaining ready-harp strings after a resize or rotation. */
   private reflowHarp(): void {
     const harpRecords = this.store.allStrings.filter(

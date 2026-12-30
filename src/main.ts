@@ -59,6 +59,7 @@ const APP_HTML = `
   <div class="top-right">
     <button id="exit-btn" class="icon-btn" aria-label="Home / Exit instrument">← Home</button>
     <button id="clear-all-btn" class="icon-btn" aria-label="Clear all strings">Clear all</button>
+    <button id="record-btn" class="icon-btn" type="button" aria-label="Record clip" hidden>Record</button>
     <button id="help-btn" class="icon-btn" aria-label="Help / Onboarding">?</button>
     <div id="record-indicator" class="record-indicator" role="status" aria-live="polite" hidden>
       <span class="record-dot" aria-hidden="true"></span>
@@ -102,6 +103,11 @@ const STARTUP_GATE_HTML = `
 
 // Last pluck event string (kept for backward compat / debugging).
 let lastEvent = ''
+
+// ?debug=1 reveals telemetry (perf pill, title badge, live-tracking feed)
+// and mounts the feel-tuning panel. Normal view stays clean.
+const DEBUG_MODE = new URLSearchParams(window.location.search).get('debug') === '1'
+if (DEBUG_MODE) document.documentElement.dataset.debug = '1'
 
 // Audio engine (lazily initialized on first user gesture).
 let audioEngine: ReturnType<typeof getAudioEngine> | null = null
@@ -316,7 +322,7 @@ function enableDemoMode(): void {
   demoMode = new DemoMode(canvas, engine, hud, scaleStrip, {
     onEnabled: () => {
       // Recording needs camera + audio, hide the record button in demo mode.
-      controls?.setRecordVisible(false)
+      setRecordButtonVisible(false)
       // Demo mode starts with the same ready-tuned harp, not an empty canvas.
       resetHarpToDefault()
       hud?.addEvent({
@@ -326,7 +332,7 @@ function enableDemoMode(): void {
       })
     },
     onDisabled: () => {
-      controls?.setRecordVisible(true)
+      setRecordButtonVisible(true)
     },
   })
   demoMode.enable()
@@ -400,9 +406,13 @@ function applySize(): void {
   // the new backing size (rotation / window resize changes it). Harp strings
   // reflow to the new portrait/landscape safe area.
   engine?.setCanvasSize(canvas.width, canvas.height)
+  engine?.setHarpInsets(measureHarpInsets())
 }
 
-/** Measure visible bars around the canvas so harp strings stay clear of them. */
+/** Measure visible bars around the canvas so harp strings stay clear of them.
+ *  getBoundingClientRect returns CSS px while the engine works in canvas
+ *  backing pixels — scale by the rendered DPR so strings clear the bars on
+ *  high-density phone screens too. */
 function measureHarpInsets(): HarpInsets {
   const rect = canvas.getBoundingClientRect()
   const topBar = document.querySelector<HTMLElement>('.top-bar')
@@ -412,7 +422,12 @@ function measureHarpInsets(): HarpInsets {
   const topPx = topRect && topRect.height > 0 ? Math.max(0, topRect.bottom - rect.top) : 56
   const bottomPx =
     bottomRect && bottomRect.height > 0 ? Math.max(0, rect.bottom - bottomRect.top) : 0
-  return { topPx: topPx + 8, bottomPx: bottomPx + 8, sidePx: 0 }
+  const pxScale = rect.height > 0 ? canvas.height / rect.height : 1
+  return {
+    topPx: (topPx + 8) * pxScale,
+    bottomPx: (bottomPx + 8) * pxScale,
+    sidePx: 0,
+  }
 }
 
 /** Replace strings with the ready-tuned harp and refresh effects/HUD count. */
@@ -458,6 +473,57 @@ function showAppNotice(text: string): void {
     el.setAttribute('hidden', 'true')
     appNoticeTimer = undefined
   }, STRING_LIMIT_NOTICE_MS)
+}
+
+// ---- Top-bar Record button ----
+function setRecordButtonVisible(visible: boolean): void {
+  const btn = document.getElementById('record-btn')
+  if (btn) btn.hidden = !visible
+}
+
+function setRecordButtonActive(active: boolean): void {
+  const btn = document.getElementById('record-btn')
+  if (!btn) return
+  btn.classList.toggle('recording', active)
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+  btn.textContent = active ? '■ Stop' : 'Record'
+}
+
+function toggleRecording(): void {
+  if (!audioEngine) {
+    void initAudio()
+  }
+  const eng = ensureAudioEngine()
+  if (!recorder) {
+    recorder = new ClipRecorder(canvas, eng.audioDestinationStream)
+    recorder.setStatusListener((status) => {
+      const indicator = document.getElementById('record-indicator')
+      const timer = document.getElementById('record-timer')
+      if (status.state === 'recording') {
+        indicator?.removeAttribute('hidden')
+        isRecording = true
+        setRecordButtonVisible(true)
+        setRecordButtonActive(true)
+        if (timer) timer.textContent = formatElapsed(status.elapsedSeconds)
+      } else if (status.state === 'processing') {
+        if (timer) timer.textContent = 'processing…'
+      } else if (status.state === 'idle') {
+        indicator?.setAttribute('hidden', 'true')
+        isRecording = false
+        setRecordButtonActive(false)
+        if (timer) timer.textContent = '0:00'
+        if (status.blobUrl) {
+          // Hand the finished clip to the user as a download.
+          recorder?.downloadClip()
+        }
+      }
+    })
+  }
+  if (isRecording) {
+    void recorder.stop()
+  } else {
+    void recorder.start()
+  }
 }
 
 /** Update the plain warning when hands are absent, too close, or cut off. */
@@ -662,52 +728,15 @@ export async function startApp(demo: boolean): Promise<void> {
     onScaleChange: (scaleId) => {
       applyScale(scaleId)
     },
-    onRecord: () => {
-      if (!audioEngine) {
-        void initAudio()
-      }
-      const eng = ensureAudioEngine()
-      if (!recorder) {
-        recorder = new ClipRecorder(canvas, eng.audioDestinationStream)
-        recorder.setStatusListener((status) => {
-          const indicator = document.getElementById('record-indicator')
-          const timer = document.getElementById('record-timer')
-          if (status.state === 'recording') {
-            indicator?.removeAttribute('hidden')
-            isRecording = true
-            controls?.setRecordVisible(true)
-            controls?.setRecordActive(true)
-            if (timer) timer.textContent = formatElapsed(status.elapsedSeconds)
-          } else if (status.state === 'processing') {
-            if (timer) timer.textContent = 'processing…'
-          } else if (status.state === 'idle') {
-            indicator?.setAttribute('hidden', 'true')
-            isRecording = false
-            controls?.setRecordActive(false)
-            if (timer) timer.textContent = '0:00'
-            if (status.blobUrl) {
-              // Hand the finished clip to the user as a download.
-              recorder?.downloadClip()
-            }
-          }
-        })
-      }
-      if (isRecording) {
-        void recorder.stop()
-      } else {
-        void recorder.start()
-      }
-    },
     onHelp: () => {
       onboarding?.reopen()
     },
   })
 
-  // The record button starts hidden (controls.render) — reveal it up front in
-  // camera mode, otherwise recording is unreachable (it was only ever shown
-  // *while* recording, a chicken-and-egg bug). Demo mode hides it again via
-  // DemoMode.onEnabled → setRecordVisible(false).
-  controls.setRecordVisible(!demo)
+  // The record button starts hidden — reveal it up front in camera mode,
+  // otherwise recording is unreachable. Demo mode hides it again via
+  // DemoMode.onEnabled → setRecordButtonVisible(false).
+  setRecordButtonVisible(!demo)
 
   const onboardingContainer = document.getElementById('onboarding-container')!
   onboarding = new Onboarding(onboardingContainer, {
@@ -978,7 +1007,7 @@ export async function startApp(demo: boolean): Promise<void> {
   applyTheme(loadTheme())
 
   // ?debug=1: live feel-tuning panel with end-to-end latency figures.
-  if (new URLSearchParams(window.location.search).get('debug') === '1') {
+  if (DEBUG_MODE) {
     feelPanel = new FeelPanel(
       app,
       {
@@ -1040,6 +1069,10 @@ export async function startApp(demo: boolean): Promise<void> {
       text: 'harp → reset to 8 strings',
       now: performance.now(),
     })
+  })
+
+  document.getElementById('record-btn')?.addEventListener('click', () => {
+    toggleRecording()
   })
 
   // Start render loop

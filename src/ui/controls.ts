@@ -3,8 +3,7 @@
  *
  * Glassmorphic dock with buttons/sliders:
  *   Mute / Unmute (Space), Reverb slider, Scale selector, Clear (R),
- *   Reset to harp, Undo (U), Toggle HUD (H), Theme (1/2/3), Fullscreen (F),
- *   Record clip (Phase 6).
+ *   Reset to harp, Undo (U), Toggle HUD (H), Theme (1/2/3), Fullscreen (F).
  *
  * All buttons have aria-labels, focus-visible styles, and >= 44px touch
  * targets on mobile.
@@ -23,7 +22,6 @@ export interface ControlsCallbacks {
   readonly onToggleHUD: () => void
   readonly onThemeChange: (theme: string) => void
   readonly onFullscreen: () => void
-  readonly onRecord: () => void
   readonly onHelp: () => void
   readonly onScaleChange: (scaleId: ScaleId) => void
 }
@@ -40,7 +38,6 @@ export class Controls {
   private pinchSlider!: HTMLInputElement
   private themeBtn!: HTMLButtonElement
   private scaleSelect!: HTMLSelectElement
-  private recordBtn: HTMLButtonElement | null = null
 
   constructor(container: HTMLElement, callbacks: ControlsCallbacks) {
     this.container = container
@@ -58,26 +55,6 @@ export class Controls {
       this.muteBtn.textContent = isMobile() ? 'Mute' : 'Mute (Space)'
       this.muteBtn.classList.remove('muted')
       this.muteBtn.setAttribute('aria-pressed', 'false')
-    }
-  }
-
-  /** Show/hide the record button (Phase 6 gating). */
-  setRecordVisible(visible: boolean): void {
-    if (!this.recordBtn) return
-    this.recordBtn.style.display = visible ? '' : 'none'
-  }
-
-  /** Set the record button active (recording) visual state. */
-  setRecordActive(active: boolean): void {
-    if (!this.recordBtn) return
-    if (active) {
-      this.recordBtn.classList.add('recording')
-      this.recordBtn.setAttribute('aria-pressed', 'true')
-      this.recordBtn.textContent = 'Stop'
-    } else {
-      this.recordBtn.classList.remove('recording')
-      this.recordBtn.setAttribute('aria-pressed', 'false')
-      this.recordBtn.textContent = 'Record'
     }
   }
 
@@ -228,16 +205,6 @@ export class Controls {
     fsBtn.setAttribute('aria-label', 'Toggle fullscreen')
     fsBtn.addEventListener('click', () => this.callbacks.onFullscreen())
     this.container.appendChild(fsBtn)
-
-    // Record (Phase 6 — starts hidden, enabled later)
-    this.recordBtn = document.createElement('button')
-    this.recordBtn.type = 'button'
-    this.recordBtn.className = 'dock-btn'
-    this.recordBtn.textContent = 'Record'
-    this.recordBtn.setAttribute('aria-label', 'Record clip')
-    this.recordBtn.style.display = 'none'
-    this.recordBtn.addEventListener('click', () => this.callbacks.onRecord())
-    this.container.appendChild(this.recordBtn)
 
     // Help
     const helpBtn = document.createElement('button')
