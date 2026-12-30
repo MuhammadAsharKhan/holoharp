@@ -81,14 +81,10 @@ export class ScaleStrip {
       this.container.appendChild(cell)
       this.cells.push(cell)
 
-      // Click / keyboard handler for this cell.
+      // Click handler for this cell. Native <button> behavior already maps
+      // Enter/Space to a click event — a custom keydown handler would fire
+      // onNoteClick twice per keypress (once here, once via the click).
       cell.addEventListener('click', () => this.onNoteClick(i))
-      cell.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          this.onNoteClick(i)
-        }
-      })
     }
   }
 }

@@ -21,12 +21,10 @@ import { StringCreationEngine } from '../gestures/stringCreation'
 import { drawCameraFrame } from './cameraGrade'
 import { noteAccentColor } from './stringRenderer'
 import { HandOverlay } from './handOverlay'
-import { ParticlePool } from './particles'
 import { Bloom } from './bloom'
 import { StringRenderer } from './stringRenderer'
 
 const BLOOM_ALPHA = 0.4
-const TELEMETRY_INTERVAL_MS = 250
 
 interface FrameHand {
   readonly id: number
@@ -57,7 +55,6 @@ export class Renderer {
 
   private readonly hands = new HandOverlay()
   private readonly strings = new StringRenderer()
-  private readonly particles = new ParticlePool(600)
   private readonly bloom = new Bloom()
   private readonly pinchRatios = new Float64Array(2)
 
@@ -130,9 +127,9 @@ export class Renderer {
     this.hands.setThemeColors(primary, secondary, pinch, warm, cool)
   }
 
-  /** Lower the particle spawn cap (perf guard). */
+  /** Cap the sparkle/starburst pool (perf guard particle cap). */
   setParticleCap(maxParticles: number): void {
-    this.particles.setMaxParticles(maxParticles)
+    this.strings.setSparkleParticleCap(maxParticles)
   }
 
   /** Bloom DPR multiplier (perf guard). */
@@ -285,10 +282,9 @@ export class Renderer {
     this.strings.drawSparkles(this.ctx)
     this.strings.drawHoverGlint(this.ctx)
 
-    // --- Layer 3: active string + particles (sparks) ------------------------
+    // --- Layer 3: active string (stretching beam) ---------------------------
+    // Sparkle/starburst particles live inside StringRenderer's own pool.
     this.strings.drawActiveString(this.ctx, this.engine.activeStretch, now)
-    this.particles.update(dt)
-    this.particles.draw(this.ctx)
 
     // --- Layer 4: luminous tapered hand skeletons ---------------------------
     this.hands.draw(this.ctx, trackedHands, count, now)
@@ -304,9 +300,9 @@ export class Renderer {
         width,
         height,
         bloomDpr,
-        () => {
-          this.strings.drawFixedBright(this.ctx, strings)
-          this.hands.drawBright(this.ctx, trackedHands, count, now)
+        (bctx) => {
+          this.strings.drawFixedBright(bctx, strings)
+          this.hands.drawBright(bctx, trackedHands, count, now)
         },
       )
       this.bloom.composite(this.ctx, width, height, BLOOM_ALPHA)

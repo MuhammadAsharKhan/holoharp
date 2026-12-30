@@ -51,12 +51,14 @@ export class Bloom {
   /**
    * Draw the bright layers into the 0.5x offscreen (in CSS pixel space via the
    * `drawBright` callback), then blur 12 px offscreen.
+   * The callback receives the OFFSCREEN context — drawing to the main canvas
+   * here would leave the offscreen empty and the bloom a no-op.
    */
   capture(
     width: number,
     height: number,
     dpr: number,
-    drawBright: () => void,
+    drawBright: (ctx: CanvasRenderingContext2D) => void,
   ): void {
     this.resize(width, height, dpr)
 
@@ -68,7 +70,7 @@ export class Bloom {
 
     octx.save()
     octx.scale(scale, scale)
-    drawBright()
+    drawBright(octx)
     octx.restore()
 
     // Gaussian blur (circular, ~12 px in CSS space) onto the temp canvas.

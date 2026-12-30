@@ -207,6 +207,18 @@ export class HandOverlay {
     count: number,
     now: number,
   ): void {
+    // Prune trails for hands that are no longer tracked — hand IDs increase
+    // monotonically, so stale entries could never be reused and would grow
+    // for the whole session.
+    const liveIds = new Set<number>()
+    for (let i = 0; i < count; i += 1) {
+      const h = hands[i]
+      if (h !== undefined) liveIds.add(h.id)
+    }
+    for (const id of this.trails.keys()) {
+      if (!liveIds.has(id)) this.trails.delete(id)
+    }
+
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
 

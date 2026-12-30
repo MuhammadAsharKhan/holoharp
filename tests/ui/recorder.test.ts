@@ -22,6 +22,9 @@ class MockMediaStream {
   constructor(_tracks: any[] = []) {
     this.tracks = [..._tracks]
   }
+  getTracks(): any[] {
+    return [...this.tracks]
+  }
   getVideoTracks(): any[] {
     return this.tracks.filter((t) => t.kind === 'video')
   }
@@ -58,7 +61,7 @@ class MockMediaRecorder {
 }
 
 // Mock canvas.captureStream and MediaRecorder on the global scope.
-const videoTrackMock = { enabled: true, kind: 'video' as const }
+const videoTrackMock = { enabled: true, kind: 'video' as const, stop: vi.fn() }
 const mockCanvasStream = new MockMediaStream([videoTrackMock])
 
 const createdObjectUrls: string[] = []

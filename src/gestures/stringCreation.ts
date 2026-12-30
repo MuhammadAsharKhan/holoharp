@@ -334,6 +334,17 @@ export class StringCreationEngine {
     // Hand IDs currently pinching — they stretch strings, they don't pluck.
     const pinchingHandIds = new Set(hands.filter(function (h) { return h.pinch }).map(function (h) { return h.id }))
 
+    // Prune position history for hands that are no longer tracked. Hand IDs
+    // increase monotonically (StableHandMatcher never reuses them), so entries
+    // for vanished hands can never match again — without pruning the map grows
+    // for the whole session.
+    const liveHandIds = new Set(hands.map(function (h) { return h.id }))
+    for (const key of this.fingerPrevPositions.keys()) {
+      const sep = key.indexOf(':')
+      const handId = Number(key.slice(0, sep))
+      if (!liveHandIds.has(handId)) this.fingerPrevPositions.delete(key)
+    }
+
     // Pluck detection runs over ALL non-pinching fingertips
     // (thumb 4, index 8, middle 12, ring 16, pinky 20).
     // Fetch the string list once per frame — allStrings allocates a fresh
@@ -341,7 +352,13 @@ export class StringCreationEngine {
     const strings = this.store.allStrings
     if (!suppressed) {
       for (const f of fingertips) {
-        if (pinchingHandIds.has(f.id)) continue
+        if (pinchingHandIds.has(f.id)) {
+          // Delete (not just skip) prev positions for pinching hands: their
+          // tips are excluded from plucking, and a stale prev from before the
+          // pinch would otherwise produce a huge velocity spike on release.
+          this.fingerPrevPositions.delete(`${f.id}:${f.tip}`)
+          continue
+        }
         const key = `${f.id}:${f.tip}`
         const prev = this.fingerPrevPositions.get(key)
         if (prev) {
@@ -352,12 +369,15 @@ export class StringCreationEngine {
           const speedPxPerSec = distance / dt
           this.checkPluck(f.id, f.tip, { x: f.x, y: f.y }, now, speedPxPerSec, strings)
         }
-        this.fingerPrevPositions.set(`${f.id}:${f.tip}`, { x: f.x, y: f.y, now })
+        this.fingerPrevPositions.set(key, { x: f.x, y: f.y, now })
       }
     } else {
       // Still record positions while suppressed so the next frame has a prev.
       for (const f of fingertips) {
-        if (pinchingHandIds.has(f.id)) continue
+        if (pinchingHandIds.has(f.id)) {
+          this.fingerPrevPositions.delete(`${f.id}:${f.tip}`)
+          continue
+        }
         this.fingerPrevPositions.set(`${f.id}:${f.tip}`, { x: f.x, y: f.y, now })
       }
     }

@@ -29,6 +29,9 @@ export class ClipRecorder {
   private lastMimeType = 'video/webm'
   private onStatus?: (status: RecorderStatus) => void
   private stopRequested = false
+  // The canvas capture stream created per recording — its video track must be
+  // stopped when recording ends or every clip leaves a live capture running.
+  private videoStream: MediaStream | null = null
 
   constructor(canvas: HTMLCanvasElement, audioStream: MediaStream | null) {
     this.canvas = canvas
@@ -52,7 +55,9 @@ export class ClipRecorder {
   }
 
   async start(): Promise<void> {
-    if (this.state === 'recording') return
+    // 'processing' means the previous MediaRecorder is still finalizing its
+    // blob — starting now would reset chunks mid-flush and corrupt the clip.
+    if (this.state === 'recording' || this.state === 'processing') return
     if (!this.canvas || !this.canvas.captureStream) {
       this.setError('canvas.captureStream is not available in this browser')
       return
@@ -62,11 +67,8 @@ export class ClipRecorder {
       return
     }
 
-    // Mix video track from canvas with audio tracks from the audio destination stream.
-    const videoStream = this.canvas.captureStream(60)
-    const audioTracks = this.audioStream.getAudioTracks()
-    const mixedStream = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks])
-
+    // Negotiate the codec BEFORE capturing — an unsupported codec must not
+    // leave a live canvas capture stream behind.
     let mimeType = ''
     if (MediaRecorder.isTypeSupported('video/webm; codecs=vp9')) mimeType = 'video/webm; codecs=vp9'
     else if (MediaRecorder.isTypeSupported('video/webm; codecs=vp8')) mimeType = 'video/webm; codecs=vp8'
@@ -78,6 +80,12 @@ export class ClipRecorder {
       return
     }
     this.lastMimeType = mimeType
+
+    // Mix video track from canvas with audio tracks from the audio destination stream.
+    const videoStream = this.canvas.captureStream(60)
+    this.videoStream = videoStream
+    const audioTracks = this.audioStream.getAudioTracks()
+    const mixedStream = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks])
 
     try {
       this.mediaRecorder = new MediaRecorder(mixedStream, { mimeType, videoBitsPerSecond: 2_500_000 })
@@ -93,6 +101,7 @@ export class ClipRecorder {
       this.mediaRecorder.onstop = async () => {
         this.timerId && clearInterval(this.timerId)
         this.timerId = null
+        this.stopVideoCapture()
         await this.finalizeBlob()
       }
 
@@ -106,7 +115,23 @@ export class ClipRecorder {
       this.timerId = setInterval(() => this.emit(), 1000)
       this.emit()
     } catch (err) {
+      this.stopVideoCapture()
       this.setError(err instanceof Error ? err.message : 'unknown recorder error')
+    }
+  }
+
+  /** Stop the canvas capture video track. Audio tracks are shared with the
+   *  engine's destination stream and must NOT be stopped here. */
+  private stopVideoCapture(): void {
+    if (this.videoStream) {
+      for (const track of this.videoStream.getTracks()) {
+        try {
+          track.stop()
+        } catch {
+          // Already ended — ignore.
+        }
+      }
+      this.videoStream = null
     }
   }
 
@@ -136,6 +161,7 @@ export class ClipRecorder {
   }
 
   private setError(message: string): void {
+    this.stopVideoCapture()
     this.state = 'error'
     this.timerId && clearInterval(this.timerId)
     this.timerId = null
@@ -162,6 +188,7 @@ export class ClipRecorder {
     this.timerId = null
     this.mediaRecorder = null
     this.audioStream = null
+    this.stopVideoCapture()
     if (this.blobUrl) {
       URL.revokeObjectURL(this.blobUrl)
       this.blobUrl = null

@@ -302,6 +302,11 @@ export class StringRenderer {
     this.sparkles.setMaxParticles(lite ? 180 : 400)
   }
 
+  /** Cap the shared sparkle/starburst pool (perf guard particle cap). */
+  setSparkleParticleCap(max: number): void {
+    this.sparkles.setMaxParticles(max)
+  }
+
   /** Set the hover point (fingertip near a string) for crosshair glint feedback. */
   setHoverPoint(x: number | null, y: number | null): void {
     this.hoverPoint = x === null || y === null ? null : { x, y }
