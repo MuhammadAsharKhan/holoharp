@@ -34,6 +34,7 @@ interface FrameHand {
   readonly id: number
   readonly pinch: boolean
   readonly pinchPoint: { readonly x: number; readonly y: number }
+  readonly pinchRatio: number
 }
 
 interface FrameFingertip {
@@ -306,6 +307,7 @@ export class Renderer {
             id: h.id,
             pinch: h.pinch.isPinching,
             pinchPoint: { x: pinchPoint.x, y: pinchPoint.y },
+            pinchRatio: h.pinch.ratio,
           })
           ratios[i] = h.pinch.ratio
 

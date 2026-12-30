@@ -42,6 +42,8 @@ function createString(engine: StringCreationEngine): void {
   engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000)
   engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000)
   engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000)
+  // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits.
+  engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1200)
 }
 
 describe('selectable scales', () => {

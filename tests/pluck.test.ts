@@ -90,6 +90,8 @@ function createString(
   engine.update([hand(0, false, x1, y1), hand(1, false, x2, y2)], [], now)
   engine.update([hand(0, true, x1, y1), hand(1, true, x2, y2)], [], now)
   engine.update([hand(0, false, x1, y1), hand(1, true, x2, y2)], [], now)
+  // A release must persist STRETCH_PINCH_RELEASE_MS before the string saves.
+  engine.update([hand(0, false, x1, y1), hand(1, false, x2, y2)], [], now + 200)
   const strings = engine.allStrings
   return strings[strings.length - 1]!
 }
@@ -115,7 +117,7 @@ function createVerticalStrings(
     const x = xPixels[i]!
     createString(engine, x, 140, x, 580, now)
     made.push(engine.allStrings[engine.allStrings.length - 1]!)
-    now += 100
+    now += 400
   }
   return made
 }

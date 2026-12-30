@@ -59,7 +59,13 @@ export let PLUCK_MARKER_RADIUS_PX = 9
 // ---- Gesture state machine ----
 
 /** ms: continuous hand absence before a stretching string freezes. */
-export let HAND_DISAPPEAR_MS = 150
+export let HAND_DISAPPEAR_MS = 400
+
+/** ms: a pinch release must persist this long before the stretched string is saved. */
+export let STRETCH_PINCH_RELEASE_MS = 150
+
+/** Ratio: while stretching, a hand still counts as gripping below this pinch ratio (looser pinch at arm's length). */
+export let STRETCH_PINCH_RELAXED_OFF_RATIO = 0.5
 
 /** ms: grace period after a freeze before a new pinch can start a string. */
 export let REPINCH_GRACE_MS = 400
@@ -480,6 +486,8 @@ for (const [key, get, set] of [
   ['PLUCK_WOBBLE_AMPLITUDE_GAIN', () => PLUCK_WOBBLE_AMPLITUDE_GAIN, (v: number) => { PLUCK_WOBBLE_AMPLITUDE_GAIN = v }],
   ['PLUCK_MARKER_RADIUS_PX', () => PLUCK_MARKER_RADIUS_PX, (v: number) => { PLUCK_MARKER_RADIUS_PX = v }],
   ['HAND_DISAPPEAR_MS', () => HAND_DISAPPEAR_MS, (v: number) => { HAND_DISAPPEAR_MS = v }],
+  ['STRETCH_PINCH_RELEASE_MS', () => STRETCH_PINCH_RELEASE_MS, (v: number) => { STRETCH_PINCH_RELEASE_MS = v }],
+  ['STRETCH_PINCH_RELAXED_OFF_RATIO', () => STRETCH_PINCH_RELAXED_OFF_RATIO, (v: number) => { STRETCH_PINCH_RELAXED_OFF_RATIO = v }],
   ['REPINCH_GRACE_MS', () => REPINCH_GRACE_MS, (v: number) => { REPINCH_GRACE_MS = v }],
   ['STRING_LENGTH_MIN_SHORT_SIDES', () => STRING_LENGTH_MIN_SHORT_SIDES, (v: number) => { STRING_LENGTH_MIN_SHORT_SIDES = v }],
   ['STRING_LENGTH_MAX_SHORT_SIDES', () => STRING_LENGTH_MAX_SHORT_SIDES, (v: number) => { STRING_LENGTH_MAX_SHORT_SIDES = v }],

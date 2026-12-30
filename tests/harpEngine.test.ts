@@ -59,6 +59,8 @@ describe('ready harp in the string engine', () => {
     engine.update([hand(0, false, 100, 300), hand(1, false, 500, 300)], [], 1000)
     engine.update([hand(0, true, 100, 300), hand(1, true, 500, 300)], [], 1000)
     engine.update([hand(0, false, 100, 300), hand(1, true, 500, 300)], [], 1016)
+    // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits.
+    engine.update([hand(0, false, 100, 300), hand(1, false, 500, 300)], [], 1200)
     expect(engine.stringCount).toBe(9)
     const custom = engine.allStrings.find((s) => s.harpSlot === undefined)!
     expect(custom).toBeDefined()

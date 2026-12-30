@@ -241,6 +241,8 @@ describe('HandTracker filtering and pinch stability', () => {
     engine.update([{ ...left, pinch: false }, { ...right, pinch: false }], [], 1000)
     engine.update([left, right], [], 1000)
     engine.update([{ ...left, pinch: false }, right], [], 1000)
+    // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits.
+    engine.update([{ ...left, pinch: false }, right], [], 1200)
     expect(engine.allStrings).toHaveLength(1)
     expect(engine.allStrings[0]!.p1).toEqual(left.pinchPoint)
     expect(engine.allStrings[0]!.p2).toEqual(right.pinchPoint)

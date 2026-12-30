@@ -83,12 +83,16 @@ function createStringAndCross(
   engine.update([hand(0, true, p0), hand(1, true, p1)], [], 1000)
   engine.update([hand(0, false, p0), pinchHand1], [], 1000)
 
+  // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits
+  // before the pluck crossing frames run.
+  engine.update([hand(0, false, p0), hand(1, false, p1)], [], 1200)
+
   // Two suppressed detection frames to seed the previous fingertip position.
-  engine.update([hand(0, false, start), pinchHand1], tip(0, start, 1016), 1016)
-  engine.update([hand(0, false, start), pinchHand1], tip(0, start, 1032), 1032)
+  engine.update([hand(0, false, start), pinchHand1], tip(0, start, 1250), 1250)
+  engine.update([hand(0, false, start), pinchHand1], tip(0, start, 1266), 1266)
 
   // Crossing detection frame.
-  engine.update([hand(0, false, end), pinchHand1], tip(0, end, 1032 + dtMs), 1032 + dtMs)
+  engine.update([hand(0, false, end), pinchHand1], tip(0, end, 1266 + dtMs), 1266 + dtMs)
   return { engine, plucked, created }
 }
 

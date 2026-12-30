@@ -188,14 +188,18 @@ describe('commit, release history, and rejection', () => {
     engine.update([hand(0, false, 100, 400), hand(1, false, 160, 400)], [], 1000)
     engine.update([hand(0, true, 100, 400), hand(1, true, 160, 400)], [], 1000)
     engine.update([hand(0, false, 100, 400), hand(1, true, 160, 400)], [], 1016)
+    // Hold the release past STRETCH_PINCH_RELEASE_MS: still rejected as too short.
+    engine.update([hand(0, false, 100, 400), hand(1, false, 160, 400)], [], 1200)
     expect(engine.stringCount).toBe(0)
     expect(created).toHaveLength(0)
     expect(engine.deleteProgress).toBeNull()
 
     // Next valid stretch works normally.
-    engine.update([hand(0, false, 100, 400), hand(1, false, 500, 400)], [], 1100)
-    engine.update([hand(0, true, 100, 400), hand(1, true, 500, 400)], [], 1100)
-    engine.update([hand(0, false, 100, 400), hand(1, true, 500, 400)], [], 1116)
+    engine.update([hand(0, false, 100, 400), hand(1, false, 500, 400)], [], 1600)
+    engine.update([hand(0, false, 100, 400), hand(1, false, 500, 400)], [], 1600)
+    engine.update([hand(0, true, 100, 400), hand(1, true, 500, 400)], [], 1600)
+    engine.update([hand(0, false, 100, 400), hand(1, true, 500, 400)], [], 1600)
+    engine.update([hand(0, false, 100, 400), hand(1, false, 500, 400)], [], 1800)
     expect(engine.stringCount).toBe(1)
     expect(created).toHaveLength(1)
   })
@@ -210,8 +214,11 @@ describe('commit, release history, and rejection', () => {
       engine.update([hand(0, true, 100, 400), hand(1, true, x1, 400)], [], t)
     }
 
-    // Release at t=1300 while fingers have parted to x=600.
+    // Release at t=1300 while fingers have parted to x=600; the release must
+    // persist STRETCH_PINCH_RELEASE_MS before the string commits.
     engine.update([hand(0, false, 100, 400), hand(1, true, 600, 400)], [], 1300)
+    engine.update([hand(0, false, 100, 400), hand(1, true, 600, 400)], [], 1400)
+    engine.update([hand(0, false, 100, 400), hand(1, true, 600, 400)], [], 1460)
     expect(created).toHaveLength(1)
     const record = created[0]!
     expect(record.p2.x).toBeCloseTo(500 / TEST_W, 4)
@@ -223,17 +230,17 @@ describe('commit, release history, and rejection', () => {
     engine.update([hand(0, false, 100, 400), hand(1, false, 300, 400)], [], 1000)
     engine.update([hand(0, true, 100, 400), hand(1, true, 300, 400)], [], 1000)
 
-    // Hand 1 missing for 80 ms (< 150 ms) then returns: no commit.
+    // Hand 1 missing for 80 ms (< 400 ms) then returns: no commit.
     engine.update([hand(0, true, 100, 400)], [], 1100)
     engine.update([hand(0, true, 100, 400)], [], 1180)
     engine.update([hand(0, true, 100, 400), hand(1, true, 300, 400)], [], 1200)
     expect(engine.stringCount).toBe(0)
 
-    // Missing again: waits 100 ms (< 150 ms), commits after 160 ms.
+    // Missing again: waits 300 ms (< 400 ms), commits after 400 ms.
     engine.update([hand(0, true, 100, 400)], [], 1300)
-    engine.update([hand(0, true, 100, 400)], [], 1400)
+    engine.update([hand(0, true, 100, 400)], [], 1600)
     expect(engine.stringCount).toBe(0)
-    engine.update([hand(0, true, 100, 400)], [], 1460)
+    engine.update([hand(0, true, 100, 400)], [], 1700)
     expect(engine.stringCount).toBe(1)
     expect(created).toHaveLength(1)
     expect(created[0]!.p2.x).toBeCloseTo(300 / TEST_W, 4)
@@ -245,6 +252,8 @@ describe('pinch-hold delete with progress', () => {
     engine.update([hand(0, false, 200, 300), hand(1, false, 800, 300)], [], 1000)
     engine.update([hand(0, true, 200, 300), hand(1, true, 800, 300)], [], 1000)
     engine.update([hand(0, false, 200, 300), hand(1, true, 800, 300)], [], 1016)
+    // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits.
+    engine.update([hand(0, false, 200, 300), hand(1, false, 800, 300)], [], 1200)
     expect(engine.stringCount).toBe(1)
   }
 

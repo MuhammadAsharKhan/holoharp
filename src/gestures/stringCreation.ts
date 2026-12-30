@@ -17,6 +17,8 @@ import {
   PLUCK_TAP_NEAR_DISTANCE,
   HAND_DISAPPEAR_MS,
   REPINCH_GRACE_MS,
+  STRETCH_PINCH_RELEASE_MS,
+  STRETCH_PINCH_RELAXED_OFF_RATIO,
   STRETCH_HISTORY_MAX_AGE_MS,
   STRETCH_RELEASE_HISTORY_MS,
   STRING_DELETE_HOLD_MS,
@@ -54,6 +56,9 @@ export interface FrameHand {
   readonly id: number
   readonly pinch: boolean
   readonly pinchPoint?: { x: number; y: number }
+  /** Pinch ratio (thumb-index gap / palm size); lower = tighter. Used to keep
+   *  a stretch alive through a looser pinch at arm's length. */
+  readonly pinchRatio?: number
   /** Legacy test/demo input fallback when pinchPoint is absent. */
   readonly indexTip?: { x: number; y: number }
 }
@@ -162,6 +167,8 @@ export class StringCreationEngine {
   private store = new StringStore()
   private handSlots = new Map<number, number>() // handId -> slot (0 or 1)
   private handDisappearTimers = new Map<number, number>() // handId -> time it disappeared
+  /** First frame a slotted hand stopped gripping; release must persist STRETCH_PINCH_RELEASE_MS. */
+  private pinchReleaseStartedAt: number | null = null
   // Keyed by "${handId}:${tipId}" so every active fingertip has its own
   // previous-position record for pluck path detection.
   private fingerPrevPositions = new Map<string, { x: number; y: number; now: number }>()
@@ -435,32 +442,39 @@ export class StringCreationEngine {
         // Missing hand: wait for the disappearance grace timer before committing.
         if (!tip0 || !tip1) break
 
-        const hand0Pinching = hands.some(function (h) { return h.id === hand0Id && h.pinch })
-        const hand1Pinching = hands.some(function (h) { return h.id === hand1Id && h.pinch })
+        const hand0Gripping = this.isGripping(hand0Id, hands)
+        const hand1Gripping = this.isGripping(hand1Id, hands)
 
-        if (!hand0Pinching || !hand1Pinching) {
-          // Commit endpoints from about 100 ms before the pinch opened so the
-          // string does not jump to the parting fingers.
-          const targetMs = now - STRETCH_RELEASE_HISTORY_MS
-          const p0 =
-            sampleTimedPoint(this.stretchHistory.get(hand0Id) ?? [], targetMs) ??
-            this.cachedStretch?.p0 ??
-            { x: tip0.x, y: tip0.y }
-          const p1 =
-            sampleTimedPoint(this.stretchHistory.get(hand1Id) ?? [], targetMs) ??
-            this.cachedStretch?.p1 ??
-            { x: tip1.x, y: tip1.y }
-          this.commitStretch(p0, p1, now)
-          break
+        if (!hand0Gripping || !hand1Gripping) {
+          // A release must persist before the string is saved, so pinch-ratio
+          // noise and brief dropouts cannot cut a long stretch short. While
+          // the release is pending the stretch stays alive and keeps
+          // recording endpoints, so a re-pinch cancels cleanly.
+          this.pinchReleaseStartedAt ??= now
+          if (now - this.pinchReleaseStartedAt >= STRETCH_PINCH_RELEASE_MS) {
+            // Commit endpoints from about 100 ms before the release began so
+            // the string does not jump to the parting fingers.
+            const targetMs =
+              (this.pinchReleaseStartedAt ?? now) - STRETCH_RELEASE_HISTORY_MS
+            const p0 =
+              sampleTimedPoint(this.stretchHistory.get(hand0Id) ?? [], targetMs) ??
+              this.cachedStretch?.p0 ??
+              { x: tip0.x, y: tip0.y }
+            const p1 =
+              sampleTimedPoint(this.stretchHistory.get(hand1Id) ?? [], targetMs) ??
+              this.cachedStretch?.p1 ??
+              { x: tip1.x, y: tip1.y }
+            this.commitStretch(p0, p1, now)
+            break
+          }
+        } else {
+          this.pinchReleaseStartedAt = null
         }
 
-        // Record current pinch points only while both hands are still pinching.
+        // Record current pinch points while the stretch is still alive.
         this.recordStretchSample(hand0Id, tip0, now)
         this.recordStretchSample(hand1Id, tip1, now)
         this.updateStretchState(tip0, tip1)
-
-        // Pluck detection stays wired here for any non-pinching fingertips;
-        // pinching hands are excluded inside trackFingertips.
         break
       }
 
@@ -485,12 +499,23 @@ export class StringCreationEngine {
     this.trackFingertips(hands, fingertips, now)
   }
 
+  /** True while a slotted hand still grips: tracker pinch, or a looser pinch
+   *  ratio while a stretch is in progress (arm's-length forgiveness). */
+  private isGripping(handId: number, hands: Array<FrameHand>): boolean {
+    const hand = hands.find(function (h) { return h.id === handId })
+    if (hand === undefined) return false
+    if (hand.pinch) return true
+    const ratio = hand.pinchRatio
+    return ratio !== undefined && Number.isFinite(ratio) && ratio < STRETCH_PINCH_RELAXED_OFF_RATIO
+  }
+
   /** Reset preview state and endpoint history. */
   private resetStretchTracking(): void {
     this.stretchHistory.clear()
     this.previewNoteIndex = null
     this.activePreview = null
     this.cachedStretch = null
+    this.pinchReleaseStartedAt = null
   }
 
   /** Reset pinch-hold deletion state. */

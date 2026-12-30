@@ -26,10 +26,11 @@ function makeEngine(width = 390, height = 844): EngineHarness {
   return { engine, created, deleted, plucked }
 }
 
-const hand = (id: number, pinch: boolean, p: NormPoint) => ({
+const hand = (id: number, pinch: boolean, p: NormPoint, pinchRatio?: number) => ({
   id,
   pinch,
   indexTip: { x: p.x, y: p.y },
+  ...(pinchRatio === undefined ? {} : { pinchRatio }),
 })
 
 const tip = (id: number, tipId: number, p: NormPoint, now: number) => [
@@ -126,5 +127,115 @@ describe('item 2: one hand = one finger, once per crossing', () => {
     engine.update([open], tip(1, 8, { x: mx + 0.05, y: my + 0.015 }, 1112), 1112)
     engine.update([open], tip(1, 8, { x: mx - 0.05, y: my + 0.015 }, 1128), 1128)
     expect(plucked).toHaveLength(2)
+  })
+})
+
+describe('item 3: stretch survives noise, releases deliberately, saves long strings', () => {
+  const A = { x: 0.2, y: 0.5 }
+  const B = { x: 0.7, y: 0.5 }
+
+  /** Drive a fresh engine into STRETCHING with hands pinching A and B. */
+  function startStretch(engine: StringCreationEngine): void {
+    engine.update([hand(0, false, A), hand(1, false, B)], [], 1000)
+    engine.update([hand(0, true, A), hand(1, true, B)], [], 1016)
+    engine.update([hand(0, true, A), hand(1, true, { x: 0.75, y: 0.5 })], [], 1032)
+  }
+
+  it('a release must persist 150 ms before the string is saved; re-pinch cancels', () => {
+    const { engine, created } = makeEngine()
+    startStretch(engine)
+    expect(engine.stringCount).toBe(0)
+
+    // One released frame: nothing is saved yet.
+    engine.update([hand(0, false, A), hand(1, true, { x: 0.75, y: 0.5 })], [], 1100)
+    expect(engine.stringCount).toBe(0)
+    expect(engine.activeStretch).not.toBeNull()
+
+    // 100 ms into the release: still nothing.
+    engine.update([hand(0, false, A), hand(1, true, { x: 0.75, y: 0.5 })], [], 1200)
+    expect(engine.stringCount).toBe(0)
+
+    // Re-pinch before 150 ms: the release is cancelled, stretch continues.
+    engine.update([hand(0, true, A), hand(1, true, { x: 0.75, y: 0.5 })], [], 1230)
+    engine.update([hand(0, true, A), hand(1, true, { x: 0.78, y: 0.5 })], [], 1400)
+    expect(engine.stringCount).toBe(0)
+    expect(engine.activeStretch).not.toBeNull()
+
+    // A fresh release that persists commits the string.
+    engine.update([hand(0, false, A), hand(1, true, { x: 0.78, y: 0.5 })], [], 1500)
+    engine.update([hand(0, false, A), hand(1, true, { x: 0.78, y: 0.5 })], [], 1650)
+    expect(engine.stringCount).toBe(1)
+    expect(created).toHaveLength(1)
+  })
+
+  it('a hand lost for under 400 ms does not end the stretch', () => {
+    const { engine } = makeEngine()
+    startStretch(engine)
+
+    // Hand 1 vanishes for 300 ms, then returns: stretch still alive.
+    engine.update([hand(0, true, A)], [], 1100)
+    engine.update([hand(0, true, A)], [], 1350)
+    expect(engine.stringCount).toBe(0)
+    engine.update([hand(0, true, A), hand(1, true, { x: 0.75, y: 0.5 })], [], 1400)
+    expect(engine.stringCount).toBe(0)
+    expect(engine.activeStretch).not.toBeNull()
+
+    // Vanish again for over 400 ms: the stretch commits at the grace limit.
+    engine.update([hand(0, true, A)], [], 1500)
+    engine.update([hand(0, true, A)], [], 1850)
+    expect(engine.stringCount).toBe(0)
+    engine.update([hand(0, true, A)], [], 1910)
+    expect(engine.stringCount).toBe(1)
+  })
+
+  it('a looser pinch ratio keeps the stretch alive; a wide-open hand releases it', () => {
+    const { engine } = makeEngine()
+    startStretch(engine)
+
+    // Tracker says "not pinching" but the ratio is still grip-like: alive.
+    engine.update(
+      [hand(0, true, A), hand(1, false, { x: 0.75, y: 0.5 }, 0.4)],
+      [],
+      1100,
+    )
+    engine.update(
+      [hand(0, true, A), hand(1, false, { x: 0.75, y: 0.5 }, 0.45)],
+      [],
+      1300,
+    )
+    expect(engine.stringCount).toBe(0)
+    expect(engine.activeStretch).not.toBeNull()
+
+    // Ratio beyond the relaxed limit starts the release debounce.
+    engine.update(
+      [hand(0, true, A), hand(1, false, { x: 0.75, y: 0.5 }, 0.8)],
+      [],
+      1400,
+    )
+    engine.update(
+      [hand(0, true, A), hand(1, false, { x: 0.75, y: 0.5 }, 0.8)],
+      [],
+      1600,
+    )
+    expect(engine.stringCount).toBe(1)
+  })
+
+  it('commits endpoints sampled ~100 ms before the release, not the parting hands', () => {
+    const { engine, created } = makeEngine()
+    engine.update([hand(0, false, A), hand(1, false, B)], [], 1000)
+    engine.update([hand(0, true, A), hand(1, true, B)], [], 1016)
+
+    // Stretch hand 1 rightward, then release while it keeps parting.
+    engine.update([hand(0, true, A), hand(1, true, { x: 0.75, y: 0.5 })], [], 1050)
+    engine.update([hand(0, true, A), hand(1, true, { x: 0.8, y: 0.5 })], [], 1100)
+    engine.update([hand(0, false, A), hand(1, true, { x: 0.9, y: 0.5 })], [], 1200)
+    engine.update([hand(0, false, A), hand(1, true, { x: 0.9, y: 0.5 })], [], 1400)
+
+    expect(created).toHaveLength(1)
+    const record = created[0]!
+    // p2 should come from ~100 ms before the release (t=1100 -> x=0.8),
+    // not from the parting position x=0.9.
+    expect(record.p2.x).toBeCloseTo(0.8, 3)
+    expect(record.p2.x).toBeLessThan(0.88)
   })
 })

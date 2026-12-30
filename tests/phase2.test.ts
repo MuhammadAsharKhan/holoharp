@@ -76,15 +76,18 @@ describe('default scale (C major pentatonic, C3..C6)', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 400, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 400, 100)], [], 1000);
+    // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits.
+    engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1150);
     const longNote = created[created.length - 1]!;
 
     // Wait out the freeze cooldown so the engine returns to ARMED
-    engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1400);
-    engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1400);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 400, 100)], [], 1600);
 
     // Cycle 2: short string (100,100)-(250,100) -> length 150 px (valid, above minimum)
-    engine.update([hand(0, true, 100, 100), hand(1, true, 250, 100)], [], 1400);
-    engine.update([hand(0, false, 100, 100), hand(1, true, 250, 100)], [], 1400);
+    engine.update([hand(0, true, 100, 100), hand(1, true, 250, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 250, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 250, 100)], [], 1800);
     const shortNote = created[created.length - 1]!;
 
     expect(shortNote.noteIndex).toBeGreaterThan(longNote.noteIndex);
@@ -157,6 +160,8 @@ describe('string creation engine', () => {
     expect(engine.stringCount).toBe(0); // stretching creates no string yet
 
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    // Hold the release past STRETCH_PINCH_RELEASE_MS so the string commits.
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
     expect(engine.stringCount).toBe(1);
     expect(created[0]!.noteIndex).toBe(12); // 200 px on 1280x720 -> E5
   });
@@ -168,14 +173,16 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
+    expect(engine.stringCount).toBe(1);
     expect(plucked).toHaveLength(0);
 
     // Seed far above the string: the pair state starts armed.
-    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1016), 1016);
+    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1200), 1200);
     expect(plucked).toHaveLength(0);
 
     // Cross downward through the string -> one pluck (two active fingers deduped).
-    engine.update([hand(0, false, 200, 140)], fingertips(0, 200, 140, 1048), 1048);
+    engine.update([hand(0, false, 200, 140)], fingertips(0, 200, 140, 1232), 1232);
     expect(plucked).toHaveLength(1);
     expect(plucked[0]!.speedShortSidePerSec).toBeGreaterThan(1);
   });
@@ -185,14 +192,17 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
     expect(engine.stringCount).toBe(1);
 
     engine.undoLastString();
     expect(engine.stringCount).toBe(0);
 
-    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1400);
-    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1400);
-    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1400);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1600);
+    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1800);
     expect(engine.stringCount).toBe(1);
 
     engine.clearStrings();
@@ -206,16 +216,17 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
     expect(engine.stringCount).toBe(1);
 
     // Seed far above the string so the finger is armed.
-    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1016), 1016);
+    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1200), 1200);
     // Move to 20 px above: outside tap-near (16 px), inside re-arm (32 px).
-    engine.update([hand(0, false, 200, 80)], fingertips(0, 200, 80, 1032), 1032);
+    engine.update([hand(0, false, 200, 80)], fingertips(0, 200, 80, 1216), 1216);
     expect(plucked).toHaveLength(0);
 
     // Slide parallel to the string: no side change, so no pluck.
-    let now = 1032;
+    let now = 1216;
     for (const x of [160, 200, 240, 280]) {
       now += 16;
       engine.update([hand(0, false, x, 80)], fingertips(0, x, 80, now), now);
@@ -230,31 +241,32 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
     expect(engine.stringCount).toBe(1);
     expect(plucked).toHaveLength(0);
 
     // Resting on the endpoint: pair state starts unarmed.
-    engine.update([hand(0, false, 100, 100)], fingertips(0, 100, 100, 1016), 1016);
+    engine.update([hand(0, false, 100, 100)], fingertips(0, 100, 100, 1200), 1200);
     expect(plucked).toHaveLength(0);
 
     // Slide along the string: still unarmed.
-    engine.update([hand(0, false, 200, 100)], fingertips(0, 200, 100, 1032), 1032);
+    engine.update([hand(0, false, 200, 100)], fingertips(0, 200, 100, 1216), 1216);
     expect(plucked).toHaveLength(0);
 
     // Cross the line while still near the string: still unarmed.
-    engine.update([hand(0, false, 200, 110)], fingertips(0, 200, 110, 1048), 1048);
+    engine.update([hand(0, false, 200, 110)], fingertips(0, 200, 110, 1232), 1232);
     expect(plucked).toHaveLength(0);
 
     // Move clearly away (> re-arm distance): now armed, but not a crossing.
-    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1064), 1064);
+    engine.update([hand(0, false, 200, 60)], fingertips(0, 200, 60, 1248), 1248);
     expect(plucked).toHaveLength(0);
 
     // Cross after leaving -> one pluck.
-    engine.update([hand(0, false, 200, 140)], fingertips(0, 200, 140, 1080), 1080);
+    engine.update([hand(0, false, 200, 140)], fingertips(0, 200, 140, 1264), 1264);
     expect(plucked).toHaveLength(1);
   });
 
-  it('hand loss >150 ms during STRETCHING freezes at last valid endpoints', () => {
+  it('hand loss under 400 ms during STRETCHING does not freeze; over 400 ms does', () => {
     const { engine, created } = makeEngine();
 
     // Stretch: hand 0 at (100,100), hand 1 at (300,100)
@@ -265,25 +277,39 @@ describe('string creation engine', () => {
 
     // Hand 1 disappears; keep sending frames with only hand 0
     engine.update([hand(0, true, 100, 100)], [], 1016);
-    engine.update([hand(0, true, 100, 100)], [], 1100); // 84 ms gone
-    engine.update([hand(0, true, 100, 100)], [], 1200); // 184 ms gone -> freeze
+    engine.update([hand(0, true, 100, 100)], [], 1200); // 184 ms gone
+    engine.update([hand(0, true, 100, 100)], [], 1400); // 384 ms gone -> still stretching
+    expect(engine.stringCount).toBe(0);
+    engine.update([hand(0, true, 100, 100)], [], 1450); // 434 ms gone -> freeze
     expect(engine.stringCount).toBe(1);
     expect(created[created.length - 1]!.noteIndex).toBe(12); // 200 px -> E5
   });
 
-  it('re-pinch within FROZEN 220 ms window does not create a duplicate string', () => {
+  it('hand loss under 400 ms that recovers keeps the stretch alive', () => {
+    const { engine } = makeEngine();
+
+    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
+    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, true, 100, 100)], [], 1100); // hand 1 gone
+    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1300); // back at 200 ms
+    expect(engine.stringCount).toBe(0); // still stretching, no commit
+    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1400);
+    expect(engine.stringCount).toBe(0);
+  });
+
+  it('re-pinch within the freeze grace window does not create a duplicate string', () => {
     const { engine, created } = makeEngine();
 
-    // Create a string
+    // Create a string and let the release persist so it commits.
     engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
     expect(engine.stringCount).toBe(1);
 
-    // Re-pinch both hands within the 220 ms freeze window -> no new string
-    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1016);
-    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1100);
+    // Re-pinch both hands within the freeze grace window -> no new string
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1200);
+    engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1300);
     expect(engine.stringCount).toBe(1);
     expect(created).toHaveLength(1);
   });
@@ -301,6 +327,7 @@ describe('string creation engine', () => {
 
     // Release -> exactly one string (endpoints may be swapped but length is same)
     engine.update([hand(1, false, 100, 100), hand(0, true, 300, 100)], [], 1048);
+    engine.update([hand(1, false, 100, 100), hand(0, true, 300, 100)], [], 1200);
     expect(engine.stringCount).toBe(1);
     expect(created).toHaveLength(1);
   });
@@ -312,13 +339,14 @@ describe('string creation engine', () => {
     engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1000);
     engine.update([hand(0, true, 100, 100), hand(1, true, 300, 100)], [], 1000);
     engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1000);
+    engine.update([hand(0, false, 100, 100), hand(1, true, 300, 100)], [], 1150);
     expect(engine.stringCount).toBe(1);
     expect(created).toHaveLength(1);
 
     // Wait out freeze, then repeat identical non-pinching frames
-    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1400);
-    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1416);
-    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1432);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1600);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1616);
+    engine.update([hand(0, false, 100, 100), hand(1, false, 300, 100)], [], 1632);
     expect(engine.stringCount).toBe(1);
     expect(created).toHaveLength(1);
   });
