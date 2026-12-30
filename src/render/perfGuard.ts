@@ -27,11 +27,27 @@ const LOW_FPS_THRESHOLD = 45
 const HIGH_FPS_THRESHOLD = 55
 const HYSTERESIS_MS = 2000
 
+// Mobile thresholds: degrade sooner (sustained < 30 fps for 1.5 s) since
+// phone GPUs have far less headroom than desktops.
+const MOBILE_LOW_FPS_THRESHOLD = 30
+const MOBILE_HIGH_FPS_THRESHOLD = 45
+const MOBILE_HYSTERESIS_MS = 1500
+
 export class PerfGuard {
+  private readonly lowFpsThreshold: number
+  private readonly highFpsThreshold: number
+  private readonly hysteresisMs: number
   private quality: Quality = 'high'
   private lowFpsSince = 0
   private highFpsSince = 0
   private onChange?: (q: Quality) => void
+
+  /** `mobile` uses tighter thresholds tuned for phone GPUs. */
+  constructor(mobile = false) {
+    this.lowFpsThreshold = mobile ? MOBILE_LOW_FPS_THRESHOLD : LOW_FPS_THRESHOLD
+    this.highFpsThreshold = mobile ? MOBILE_HIGH_FPS_THRESHOLD : HIGH_FPS_THRESHOLD
+    this.hysteresisMs = mobile ? MOBILE_HYSTERESIS_MS : HYSTERESIS_MS
+  }
 
   /** Current quality level. */
   getQuality(): Quality {
@@ -62,16 +78,16 @@ export class PerfGuard {
   tick(fps: number, now: number): void {
     if (fps <= 0) return
 
-    if (fps < LOW_FPS_THRESHOLD) {
+    if (fps < this.lowFpsThreshold) {
       if (this.lowFpsSince === 0) this.lowFpsSince = now
       this.highFpsSince = 0
-      if (this.quality !== 'low' && now - this.lowFpsSince >= HYSTERESIS_MS) {
+      if (this.quality !== 'low' && now - this.lowFpsSince >= this.hysteresisMs) {
         this.setQuality('low')
       }
-    } else if (fps > HIGH_FPS_THRESHOLD) {
+    } else if (fps > this.highFpsThreshold) {
       if (this.highFpsSince === 0) this.highFpsSince = now
       this.lowFpsSince = 0
-      if (this.quality !== 'high' && now - this.highFpsSince >= HYSTERESIS_MS) {
+      if (this.quality !== 'high' && now - this.highFpsSince >= this.hysteresisMs) {
         this.setQuality('high')
       }
     } else {

@@ -3,21 +3,21 @@
  *
  * Fixed / frozen strings:
  *   - Thin WHITE-HOT laser core (1.5px pure white)
- *   - Inner glow: soft pink/magenta (#f472b6), blur 8-12, alpha 0.5
- *   - Outer glow: wide soft halo (lineWidth 14-16, alpha 0.15, blur 18)
- *   - Endpoint orbs: white core + pink glow ring
- *   - Continuous subtle shimmer: 6-12 tiny white/pink sparkle particles drifting
+ *   - Inner + outer glow tinted with the note's accent color (5 scale degrees:
+ *     C cyan, D sky, Eb violet, G amber, Ab rose)
+ *   - Endpoint orbs: white core + accent glow ring
+ *   - Continuous subtle shimmer: tiny white/accent sparkle particles drifting
  *     along the string length (pooled, zero per-frame allocation)
  *   - Note label near midpoint in small monospace
  *
  * Pluck reaction (unmistakable):
  *   - Pure white flash for 80 ms
  *   - Standing-wave wobble/bend for ~400 ms (amplitude scaled by speed, >= 12 px)
- *   - Burst of 18-30 fine starburst particles (white + pink/gold, additive)
- *   - Expanding white/pink shockwave ring at hit point
+ *   - Burst of fine starburst particles (white + accent/gold, additive)
+ *   - Expanding white/accent shockwave ring at hit point
  *   - Brief screen-space glow pulse at hit point
  *
- * Active (stretching) string: white-pink laser beam between index fingertips.
+ * Active (stretching) string: dashed amber beam between index fingertips.
  *
  * Pure helpers (wobble displacement, Bezier sag, label clamp) are exported and unit-tested.
  */
@@ -26,19 +26,60 @@ import type { StringRecord } from '../state/stringStore'
 import { ParticlePool } from './particles'
 
 // ---------------------------------------------------------------------------
-// Fixed string styling — white-hot laser with pink/white glow.
+// Fixed string styling — white-hot laser core with a per-note accent glow.
+// Each of the 5 scale degrees (C, D, Eb, G, Ab) maps to a distinct accent;
+// noteIndex % 5 is the scale-degree index (see audio/scale.ts).
 // ---------------------------------------------------------------------------
 
 const STRING_CORE = '#ffffff'
-const STRING_GLOW_RGBA = 'rgba(244, 114, 182, 0.50)'      // pink/magenta inner glow
-const STRING_GLOW_WIDE_RGBA = 'rgba(244, 114, 182, 0.15)' // wide soft outer halo
+
+export const NOTE_ACCENT_COLORS = [
+  '#22d3ee', // C   — cyan
+  '#38bdf8', // D   — sky blue
+  '#a78bfa', // Eb  — violet
+  '#fbbf24', // G   — amber/gold
+  '#fb7185', // Ab  — rose/coral
+] as const
+
+function hexToRgba(hex: string, alpha: number): string {
+  const r = parseInt(hex.slice(1, 3), 16)
+  const g = parseInt(hex.slice(3, 5), 16)
+  const b = parseInt(hex.slice(5, 7), 16)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+interface NoteStyle {
+  readonly accent: string
+  readonly glowWide: string
+  readonly glowMid: string
+  readonly orbGlow: string
+}
+
+const NOTE_STYLES: readonly NoteStyle[] = NOTE_ACCENT_COLORS.map((accent) => ({
+  accent,
+  glowWide: hexToRgba(accent, 0.15),
+  glowMid: hexToRgba(accent, 0.5),
+  orbGlow: hexToRgba(accent, 0.35),
+}))
+
+function noteStyleIndex(noteIndex: number): number {
+  return ((noteIndex % NOTE_STYLES.length) + NOTE_STYLES.length) % NOTE_STYLES.length
+}
+
+/** Accent color for a scale note index (0-23). */
+export function noteAccentColor(noteIndex: number): string {
+  return NOTE_STYLES[noteStyleIndex(noteIndex)]!.accent
+}
+
+function noteStyleFor(noteIndex: number): NoteStyle {
+  return NOTE_STYLES[noteStyleIndex(noteIndex)]!
+}
 
 const FIXED_GLOW_WIDE_WIDTH = 16
 const FIXED_GLOW_MID_WIDTH = 9
 const FIXED_GLOW_CORE_WIDTH = 1.5
 
 const ORB_GLOW_RADIUS = 8
-const ORB_GLOW_RGBA = 'rgba(244, 114, 182, 0.35)'
 const ORB_CORE_RADIUS = 3
 
 // Note label
@@ -63,7 +104,7 @@ const SHOCKWAVE_MAX_RADIUS = 140
 // Pure white flash on the string immediately after pluck.
 const FLASH_DURATION_MS = 80
 
-let RING_COLOR = '#f472b6' // pink rings
+let RING_COLOR = '#f472b6' // fallback ring color when a pluck has no accent
 
 // Effect retention: prune entries older than this.
 const EFFECT_TTL_MS = 450
@@ -73,8 +114,11 @@ const EFFECT_TTL_MS = 450
 // ---------------------------------------------------------------------------
 
 const SPARKLES_PER_STRING = 8
+const SPARKLES_PER_STRING_LITE = 4
 const SPARKLE_LIFE_MS = 700
 const SPARKLE_SIZE = 1.5
+const STARBURST_COUNT = 18
+const STARBURST_COUNT_LITE = 10
 
 interface StringSparkle {
   x: number
@@ -86,13 +130,14 @@ interface StringSparkle {
 }
 
 // ---------------------------------------------------------------------------
-// Active (stretching) string styling — white-pink laser.
+// Active (stretching) string styling — dashed amber beam, white-hot core.
 // ---------------------------------------------------------------------------
 
-let ACTIVE_DASH = '#f472b6'
+const ACTIVE_DASH = '#fbbf24'
 const ACTIVE_DASH_WIDTH = 1.5
 const ACTIVE_DASH_PATTERN = [6, 4]
-let ACTIVE_SAG_STROKE = '#ffffff'
+const ACTIVE_GLOW = '#fbbf24'
+const ACTIVE_SAG_STROKE = '#ffffff'
 const ACTIVE_SAG_WIDTH = 2
 const ACTIVE_SAG_RATIO = 0.07
 const ACTIVE_SAG_BREATHE = 0.025
@@ -103,6 +148,7 @@ export interface PluckEffect {
   readonly hitPoint: { readonly x: number; readonly y: number }
   readonly started: number
   readonly amplitude: number
+  readonly accent: string
 }
 
 export interface ActiveStretch {
@@ -169,7 +215,7 @@ export function clampLabelPosition(
   cy = Math.max(NOTE_LABEL_MARGIN, Math.min(cy, maxY < 0 ? 0 : maxY))
   cx = Math.max(0, Math.min(cx, Math.max(0, canvasW - width)))
   cy = Math.max(0, Math.min(cy, Math.max(0, canvasH - height)))
-  return { x, y }
+  return { x: cx, y: cy }
 }
 
 export class StringRenderer {
@@ -181,6 +227,10 @@ export class StringRenderer {
   // Per-string sparkle phase offsets so they don't all twinkle in unison.
   private readonly sparklePhase = new Map<string, number>()
 
+  // Lite mode (mobile / low perf): fewer sparkles + smaller starbursts.
+  private liteMode = false
+  private sparklesPerString = SPARKLES_PER_STRING
+
   /** Hover point (fingertip near a string) for crosshair/glint feedback. */
   private hoverPoint: { x: number; y: number } | null = null
 
@@ -191,23 +241,27 @@ export class StringRenderer {
     hitPoint: { x: number; y: number },
     started: number,
     amplitude: number,
+    accent: string = RING_COLOR,
   ): void {
     this.effects.set(stringId, {
       stringId,
       hitPoint: { x: hitPoint.x, y: hitPoint.y },
       started,
       amplitude: Math.max(8, Math.min(WOBBLE_AMPLITUDE_PX, amplitude)),
+      accent,
     })
 
-    // Starburst burst at hit point: 18-30 fine particles, white + pink/gold.
-    const count = 18 + Math.floor(Math.random() * 13)
+    // Starburst burst at hit point: fine particles in white + the string's
+    // accent + gold (additive).
+    const baseCount = this.liteMode ? STARBURST_COUNT_LITE : STARBURST_COUNT
+    const count = baseCount + Math.floor(Math.random() * (this.liteMode ? 5 : 13))
     const baseAngle = Math.random() * Math.PI * 2
     for (let i = 0; i < count; i += 1) {
       const angle = baseAngle + (i / count) * Math.PI * 2
       const speed = 120 + Math.random() * 260 // px/sec
       const life = 300 + Math.random() * 250 // ms
       const size = 1 + Math.random() * 2
-      const color = i % 3 === 0 ? '#f472b6' : i % 3 === 1 ? '#ffd48a' : '#ffffff'
+      const color = i % 3 === 0 ? accent : i % 3 === 1 ? '#ffd48a' : '#ffffff'
       this.sparkles.spawn(
         hitPoint.x,
         hitPoint.y,
@@ -234,9 +288,15 @@ export class StringRenderer {
 
   /** Apply theme accent colors to canvas-drawn string elements. */
   setThemeColors(accent: string): void {
-    ACTIVE_DASH = accent
-    ACTIVE_SAG_STROKE = accent
     RING_COLOR = accent
+  }
+
+  /** Lite rendering mode for mobile / low perf: fewer sparkles, smaller bursts,
+   *  and a hard cap on the sparkle pool. */
+  setLiteMode(lite: boolean): void {
+    this.liteMode = lite
+    this.sparklesPerString = lite ? SPARKLES_PER_STRING_LITE : SPARKLES_PER_STRING
+    this.sparkles.setMaxParticles(lite ? 180 : 400)
   }
 
   /** Set the hover point (fingertip near a string) for crosshair glint feedback. */
@@ -268,24 +328,26 @@ export class StringRenderer {
         expired.push(s.id)
       }
 
-      this.drawStringPath(ctx, s.p1, s.p2, wobble, flashing)
+      const style = noteStyleFor(s.noteIndex)
+
+      this.drawStringPath(ctx, s.p1, s.p2, wobble, flashing, style)
 
       // Endpoint orbs.
-      this.drawOrb(ctx, s.p1)
-      this.drawOrb(ctx, s.p2)
+      this.drawOrb(ctx, s.p1, style)
+      this.drawOrb(ctx, s.p2, style)
 
-      // Pluck rings: shockwave (large, thin) + energy pulse (small, bright).
+      // Pluck rings: shockwave (large, thin, white) + energy pulse (accent).
       if (effect !== undefined && age < SHOCKWAVE_DURATION_MS) {
         const t = age / SHOCKWAVE_DURATION_MS
         this.drawRing(ctx, effect.hitPoint, t * SHOCKWAVE_MAX_RADIUS, 1 - t, 1.5, '#ffffff')
       }
       if (effect !== undefined && age < PULSE_DURATION_MS) {
         const t = age / PULSE_DURATION_MS
-        this.drawRing(ctx, effect.hitPoint, t * PULSE_MAX_RADIUS, 1 - t, 2.5, RING_COLOR)
+        this.drawRing(ctx, effect.hitPoint, t * PULSE_MAX_RADIUS, 1 - t, 2.5, effect.accent)
       }
 
-      // Continuous sparkle dust along the string.
-      this.drawStringSparkles(ctx, s, now)
+      // Continuous sparkle dust along the string (tinted with the note accent).
+      this.drawStringSparkles(ctx, s, now, style.accent)
 
       // Note label clamped to the canvas.
       this.drawNoteLabel(ctx, s.noteName, s.p1, s.p2, canvasWidth, canvasHeight)
@@ -304,6 +366,7 @@ export class StringRenderer {
     p1: { readonly x: number; readonly y: number },
     wobbleOffset: number,
     flashing: boolean,
+    style: NoteStyle,
   ): void {
     ctx.beginPath()
     ctx.moveTo(p0.x, p0.y)
@@ -314,18 +377,18 @@ export class StringRenderer {
       ctx.lineTo(p1.x, p1.y)
     }
 
-    // Pass 1: wide soft halo.
+    // Pass 1: wide soft halo in the note's accent color.
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = STRING_GLOW_WIDE_RGBA
+    ctx.strokeStyle = style.glowWide
     ctx.lineWidth = FIXED_GLOW_WIDE_WIDTH
     ctx.stroke()
     ctx.restore()
 
-    // Pass 2: mid glow (pink).
+    // Pass 2: mid glow in the note's accent color.
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
-    ctx.strokeStyle = STRING_GLOW_RGBA
+    ctx.strokeStyle = style.glowMid
     ctx.lineWidth = FIXED_GLOW_MID_WIDTH
     ctx.stroke()
     ctx.restore()
@@ -339,13 +402,13 @@ export class StringRenderer {
     ctx.restore()
   }
 
-  /** Draw one endpoint orb: pink glow + white core. */
-  private drawOrb(ctx: CanvasRenderingContext2D, p: { readonly x: number; readonly y: number }): void {
+  /** Draw one endpoint orb: accent glow + white core. */
+  private drawOrb(ctx: CanvasRenderingContext2D, p: { readonly x: number; readonly y: number }, style: NoteStyle): void {
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
     ctx.beginPath()
     ctx.arc(p.x, p.y, ORB_GLOW_RADIUS, 0, Math.PI * 2)
-    ctx.fillStyle = ORB_GLOW_RGBA
+    ctx.fillStyle = style.orbGlow
     ctx.fill()
     ctx.globalAlpha = 1
     ctx.fillStyle = '#ffffff'
@@ -381,6 +444,7 @@ export class StringRenderer {
     ctx: CanvasRenderingContext2D,
     s: StringRecord,
     now: number,
+    accent: string,
   ): void {
     const { p1, p2, id } = s
     let phase = this.sparklePhase.get(id)
@@ -397,8 +461,8 @@ export class StringRenderer {
     const nx = (-dy / len)
     const ny = (dx / len)
 
-    // Spawn / refresh sparkles so there are ~SPARKLES_PER_STRING alive per string.
-    const target = SPARKLES_PER_STRING
+    // Spawn / refresh sparkles so there are ~sparklesPerString alive per string.
+    const target = this.sparklesPerString
     // Estimate current alive count for this string is hard; just spawn a few each
     // frame and let the pool cap handle it. Phase offsets keep twinkle asynchronous.
     const spawnChance = 0.25
@@ -411,7 +475,7 @@ export class StringRenderer {
       const sy = p1.y + dy * tt
       const life = 400 + Math.random() * 400
       const size = SPARKLE_SIZE * (0.6 + Math.random() * 0.8)
-      const color = Math.random() < 0.5 ? '#ffffff' : '#f472b6'
+      const color = Math.random() < 0.5 ? '#ffffff' : accent
       // Drift perpendicular to the string slightly.
       const drift = (Math.sin(now * 0.005 + i * 7) * 0.5)
       this.sparkles.spawn(
@@ -538,7 +602,7 @@ export class StringRenderer {
     const sag = ACTIVE_SAG_RATIO * len * (1 + ACTIVE_SAG_BREATHE * Math.sin(now * ACTIVE_SAG_BREATHE_SPEED))
     const cp = sagControlPoint(p0, p1, sag)
 
-    // Dashed pink reference line.
+    // Dashed amber reference line.
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
     ctx.strokeStyle = ACTIVE_DASH
@@ -550,8 +614,8 @@ export class StringRenderer {
     ctx.stroke()
     ctx.setLineDash([])
 
-    // Pink outer glow.
-    ctx.strokeStyle = ACTIVE_DASH
+    // Amber outer glow.
+    ctx.strokeStyle = ACTIVE_GLOW
     ctx.lineWidth = ACTIVE_SAG_WIDTH + 2
     ctx.globalAlpha = 0.35
     ctx.beginPath()

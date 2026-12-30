@@ -38,6 +38,16 @@ const TINT = 'rgba(20, 52, 88, 0.06)'
 const GRAIN_SIZE = 128
 const GRAIN_ALPHA = 0.02
 
+// Lite mode (mobile / low perf): plain mirrored video draw — skips the
+// ctx.filter grade, vignette gradient, tint pass, and per-frame film grain,
+// all of which are expensive on mobile GPUs.
+let GRADE_LITE = false
+
+/** Toggle the cheap camera path (mobile / perf-guard low quality). */
+export function setCameraGradeLite(lite: boolean): void {
+  GRADE_LITE = lite
+}
+
 let grainCanvas: HTMLCanvasElement | null = null
 let grainContext: CanvasRenderingContext2D | null = null
 let grainImageData: ImageData | null = null
@@ -99,6 +109,12 @@ export function drawCameraFrame(
   // Mirrored display: flip horizontally around the canvas vertical center line.
   ctx.translate(canvasWidth, 0)
   ctx.scale(-1, 1)
+
+  if (GRADE_LITE) {
+    ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight)
+    ctx.restore()
+    return
+  }
 
   // GPU-accelerated grade applied to the video frame itself.
   ctx.filter = gradeFilter()

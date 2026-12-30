@@ -36,16 +36,25 @@ body {
   display: block;
 }
 
-[data-view="app"] #app {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
+#app[data-view="app"] {
+  /* Full-viewport fixed app shell: the canvas and HUD are taken out of
+   * document flow so nothing sits below the canvas on any screen size. */
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
 }
 
 canvas#main-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
+  z-index: 0;
   background: radial-gradient(circle at 50% 40%, #0d1733 0%, #050711 100%);
 }
 
@@ -247,9 +256,10 @@ canvas#main-canvas {
 
 @media (max-width: 767px) {
   [data-view="app"] .top-bar {
-    padding: 6px 10px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+    flex-wrap: nowrap;
     gap: 6px;
-    max-height: 56px;
+    max-height: 52px;
   }
 
   [data-view="app"] .top-bar > * {
@@ -281,14 +291,11 @@ canvas#main-canvas {
     max-width: min(100%, 620px);
   }
 
-  /* Compact telemetry pill on mobile: hide verbose fields,
-   * keep only fps, camera state, and audio. */
-  [data-view="app"] .perf-pill > span:nth-child(n+7) {
-    display: none;
-  }
+  /* Compact telemetry: ui.css hides all detail spans on mobile and shows
+   * the single-line .perf-compact summary instead. */
 
   [data-view="app"] .bottom {
-    padding: 6px 4px;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
     gap: 6px;
   }
 

@@ -166,7 +166,7 @@ export class Controls {
     const fsBtn = document.createElement('button')
     fsBtn.type = 'button'
     fsBtn.className = 'dock-btn'
-    fsBtn.textContent = isMobile() ? 'Fullscreen' : 'Fullscreen (F)'
+    fsBtn.textContent = isMobile() ? 'Full' : 'Fullscreen (F)'
     fsBtn.setAttribute('aria-label', 'Toggle fullscreen')
     fsBtn.addEventListener('click', () => this.callbacks.onFullscreen())
     this.container.appendChild(fsBtn)

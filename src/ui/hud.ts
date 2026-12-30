@@ -32,6 +32,13 @@ export class HUD {
   private readonly readyStateNode: HTMLElement | null
   private readonly audioNode: HTMLElement | null
 
+  // Compact one-line summary (mobile only; details stay desktop-only).
+  private readonly compactFpsNode: HTMLElement | null
+  private readonly compactInferenceNode: HTMLElement | null
+  private readonly compactHandsNode: HTMLElement | null
+  private readonly compactStringsNode: HTMLElement | null
+  private readonly compactTrackerNode: HTMLElement | null
+
   // Live tracking nodes
   private readonly eventsList: HTMLElement | null
   private readonly headerNode: HTMLElement | null
@@ -42,6 +49,7 @@ export class HUD {
   private collapsed = typeof window !== 'undefined' && window.screen.width < 768
   private lastPerfUpdate = -Infinity
   private hidden = false
+  private trackerStateText = 'unknown'
 
   constructor(perfContainer: HTMLElement, liveContainer: HTMLElement) {
     this.perfContainer = perfContainer
@@ -69,6 +77,11 @@ export class HUD {
       '[data-ready-state]',
     )
     this.audioNode = this.perfContainer.querySelector<HTMLElement>('[data-audio]')
+    this.compactFpsNode = this.perfContainer.querySelector<HTMLElement>('[data-c-fps]')
+    this.compactInferenceNode = this.perfContainer.querySelector<HTMLElement>('[data-c-inference]')
+    this.compactHandsNode = this.perfContainer.querySelector<HTMLElement>('[data-c-hands]')
+    this.compactStringsNode = this.perfContainer.querySelector<HTMLElement>('[data-c-strings]')
+    this.compactTrackerNode = this.perfContainer.querySelector<HTMLElement>('[data-c-tracker]')
 
     this.liveContainer.innerHTML = this.liveTrackingHTML()
     if (this.collapsed) {
@@ -146,6 +159,7 @@ export class HUD {
   }
 
   setTrackerState(state: string): void {
+    this.trackerStateText = state
     if (this.trackerNode) this.trackerNode.textContent = state
   }
 
@@ -184,6 +198,22 @@ export class HUD {
       this.trackerNode.textContent = snapshot.trackerState ?? '—'
     if (this.readyStateNode)
       this.readyStateNode.textContent = String(snapshot.videoReadyState ?? 0)
+
+    // Compact mobile summary: "60 fps · 9 ms · 2 hands · 1 str · GPU".
+    const rawTracker = snapshot.trackerState ?? this.trackerStateText
+    const trackerLabel =
+      rawTracker === 'gpu'
+        ? 'GPU'
+        : rawTracker === 'cpu'
+          ? 'CPU'
+          : rawTracker === 'unknown' || rawTracker === 'not-ready'
+            ? '—'
+            : rawTracker
+    if (this.compactFpsNode) this.compactFpsNode.textContent = snapshot.fps.toFixed(0)
+    if (this.compactInferenceNode) this.compactInferenceNode.textContent = snapshot.inferenceMs.toFixed(0)
+    if (this.compactHandsNode) this.compactHandsNode.textContent = String(snapshot.hands)
+    if (this.compactStringsNode) this.compactStringsNode.textContent = this.stringsNode?.textContent ?? '0'
+    if (this.compactTrackerNode) this.compactTrackerNode.textContent = trackerLabel
 
     let pinchText = ''
     for (let i = 0; i < snapshot.hands; i += 1) {
@@ -234,6 +264,7 @@ export class HUD {
 
   private perfPillHTML(): string {
     return `
+    <span class="perf-compact"><b data-c-fps>0</b> fps · <span data-c-inference>0</span> ms · <span data-c-hands>0</span> hands · <span data-c-strings>0</span> str · <span data-c-tracker>—</span></span>
     <span class="label">telemetry</span>
     <span><b>fps</b> <span data-fps>0</span></span>
     <span><b>inf</b> <span data-inference>0 ms</span></span>

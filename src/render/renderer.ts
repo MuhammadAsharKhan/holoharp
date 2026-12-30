@@ -19,6 +19,7 @@ import { HandTracker } from '../tracking/handTracker'
 import type { TelemetrySnapshot } from './telemetry'
 import { StringCreationEngine } from '../gestures/stringCreation'
 import { drawCameraFrame } from './cameraGrade'
+import { noteAccentColor } from './stringRenderer'
 import { HandOverlay } from './handOverlay'
 import { ParticlePool } from './particles'
 import { Bloom } from './bloom'
@@ -65,6 +66,10 @@ export class Renderer {
   private inferenceMs = 0
   private bloomDprFactor = 1
   private trackingEnabled = true
+  private bloomEnabled = true
+  private liteMode = false
+  private detectionIntervalMs = 0
+  private lastDetectionAt = -Infinity
 
   /** Measured rolling FPS (0 until the first sample completes). */
   getFps(): number {
@@ -96,7 +101,15 @@ export class Renderer {
     started: number,
     speedPxPerSec: number,
   ): void {
-    this.strings.notePlucked(stringId, hitPoint, started, speedPxPerSec / 300)
+    // Resolve the plucked string's note accent so the burst/ring match it.
+    let accent: string | undefined
+    for (const s of this.engine.allStrings) {
+      if (s.id === stringId) {
+        accent = noteAccentColor(s.noteIndex)
+        break
+      }
+    }
+    this.strings.notePlucked(stringId, hitPoint, started, speedPxPerSec / 300, accent)
   }
 
   /** Retire a pluck effect when its string is removed. */
@@ -123,6 +136,24 @@ export class Renderer {
   /** Bloom DPR multiplier (perf guard). */
   setBloomDprFactor(factor: number): void {
     this.bloomDprFactor = Math.max(0.1, factor)
+  }
+
+  /** Enable/disable the bloom pass entirely (mobile GPUs: ctx.filter blur is
+   *  extremely expensive, so mobile runs without it). */
+  setBloomEnabled(enabled: boolean): void {
+    this.bloomEnabled = enabled
+  }
+
+  /** Lite string rendering: fewer sparkles, smaller pluck bursts, capped pool. */
+  setLiteMode(lite: boolean): void {
+    this.liteMode = lite
+    this.strings.setLiteMode(lite)
+  }
+
+  /** Minimum interval between MediaPipe inference attempts (ms). Prevents a
+   *  slow inference from blocking every frame on mobile. */
+  setDetectionIntervalMs(ms: number): void {
+    this.detectionIntervalMs = Math.max(0, ms)
   }
 
   /** Enable/disable camera tracking + gesture engine updates (demo mode). */
@@ -186,7 +217,14 @@ export class Renderer {
         this.mapping,
       )
       this.tracker.setMapping(this.mapping)
-      if (this.tracker.detectIfNewFrame(this.video, now)) {
+      // Throttle inference on slow devices: skip frames while a previous
+      // detect would still be running (detectForVideo is synchronous, so the
+      // interval keeps the render loop responsive between inferences).
+      if (
+        now - this.lastDetectionAt >= this.detectionIntervalMs &&
+        this.tracker.detectIfNewFrame(this.video, now)
+      ) {
+        this.lastDetectionAt = now
         this.inferenceMs = this.tracker.inferenceMs
       }
 
@@ -248,21 +286,23 @@ export class Renderer {
     this.hands.draw(this.ctx, this.tracker.trackedHands, count, now)
 
     // --- Layer 5: bloom overlay (bright layers only) ------------------------
-    const rawDpr = Math.max(1, window.devicePixelRatio || 1)
-    // Cap bloom offscreen resolution on small screens to keep phones fast.
-    const screenDpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
-    // Perf guard may further reduce bloom resolution when FPS is low.
-    const bloomDpr = screenDpr * this.bloomDprFactor
-    this.bloom.capture(
-      width,
-      height,
-      bloomDpr,
-      () => {
-        this.strings.drawFixedBright(this.ctx, strings)
-        this.hands.drawBright(this.ctx, this.tracker.trackedHands, count, now)
-      },
-    )
-    this.bloom.composite(this.ctx, width, height, BLOOM_ALPHA)
+    if (this.bloomEnabled) {
+      const rawDpr = Math.max(1, window.devicePixelRatio || 1)
+      // Cap bloom offscreen resolution on small screens to keep phones fast.
+      const screenDpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
+      // Perf guard may further reduce bloom resolution when FPS is low.
+      const bloomDpr = screenDpr * this.bloomDprFactor
+      this.bloom.capture(
+        width,
+        height,
+        bloomDpr,
+        () => {
+          this.strings.drawFixedBright(this.ctx, strings)
+          this.hands.drawBright(this.ctx, this.tracker.trackedHands, count, now)
+        },
+      )
+      this.bloom.composite(this.ctx, width, height, BLOOM_ALPHA)
+    }
 
     // --- Telemetry + HUD ----------------------------------------------------
     this.updateTelemetry(

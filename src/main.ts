@@ -5,7 +5,7 @@ import { NOTES } from './audio/scale';
 import { getAudioEngine } from './audio/audioEngine';
 import { StringCreationEngine } from './gestures/stringCreation';
 import { Renderer } from './render/renderer';
-import { setCameraBrightness, drawCameraFrame } from './render/cameraGrade';
+import { setCameraBrightness, drawCameraFrame, setCameraGradeLite } from './render/cameraGrade';
 import { HUD } from './ui/hud';
 import { ScaleStrip } from './ui/scaleStrip';
 import { Onboarding } from './ui/onboarding';
@@ -43,8 +43,8 @@ const APP_HTML = `
 </header>
 
 <div class="bottom">
-  <div id="scale-strip" class="scale-strip" aria-label="24-note scale strip"></div>
   <div id="live-tracking" class="live-tracking" aria-label="Live tracking events"></div>
+  <div id="scale-strip" class="scale-strip" aria-label="24-note scale strip"></div>
   <div id="dock" class="dock" aria-label="Controls"></div>
 </div>
 
@@ -97,6 +97,14 @@ let tracker: HandTracker | null = null
 let resizeObserver: ResizeObserver | null = null
 let engine: StringCreationEngine | null = null
 let renderer: Renderer | null = null
+
+// Small-screen detection + adaptive DPR cap (perf guard can drop it to 1.0).
+let isMobileScreen = false
+let dprCap = 2
+
+function baseDprCap(): number {
+  return isMobileScreen ? 1.5 : 2
+}
 
 // UI components
 let hud: HUD | null = null
@@ -190,6 +198,10 @@ function enableDemoMode(): void {
     onEnabled: () => {
       // Recording needs camera + audio, hide the record button in demo mode.
       controls?.setRecordVisible(false)
+      // Strings must never leak between camera and demo modes.
+      engine?.clearStrings()
+      renderer?.clearEffects()
+      hud?.setStringsCount(0)
       hud?.addEvent({
         type: 'pluck',
         text: 'demo mode → drag two fingers to create a string, keys 1-8 to play',
@@ -260,10 +272,12 @@ function cancelScheduled(): void {
   }
 }
 
-/** DPR-aware canvas sizing. Runs only while the app view is mounted. */
+/** DPR-aware canvas sizing. Runs only while the app view is mounted.
+ *  DPR is capped (<= 1.5 mobile, <= 2 desktop) and drops to 1.0 when the
+ *  perf guard is in its lowest quality tier. */
 function applySize(): void {
   const rawDpr = Math.max(1, window.devicePixelRatio || 1)
-  const dpr = window.screen.width < 768 ? Math.min(rawDpr, 2) : rawDpr
+  const dpr = Math.min(rawDpr, dprCap)
   const width = Math.max(1, Math.round(canvas.clientWidth * dpr))
   const height = Math.max(1, Math.round(canvas.clientHeight * dpr))
   if (canvas.width !== width) canvas.width = width
@@ -443,10 +457,16 @@ export async function startApp(demo: boolean): Promise<void> {
     },
   })
 
+  // Small-screen detection drives DPR caps, lite rendering, and mobile HUD.
+  isMobileScreen = typeof window !== 'undefined' && window.screen.width < 768
+  dprCap = baseDprCap()
+
   // --- Resize handling (DPR-aware canvas sizing) ---
   resizeObserver = new ResizeObserver(applySize)
   resizeObserver.observe(canvas)
   window.addEventListener('resize', applySize, { passive: true })
+  window.addEventListener('orientationchange', applySize, { passive: true })
+  window.visualViewport?.addEventListener('resize', applySize, { passive: true })
   applySize()
 
   // Mapping: defaults to 1280x720 until the camera reports real dimensions
@@ -614,11 +634,19 @@ export async function startApp(demo: boolean): Promise<void> {
   })
   rendererReady = true
 
-  // Phase 6: performance guard — degrades particle cap / bloom res when FPS < 45.
-  perfGuard = new PerfGuard()
+  // Phase 6: performance guard — degrades particle cap / bloom res when FPS
+  // drops below threshold (mobile: < 30 fps sustained for 1.5 s).
+  perfGuard = new PerfGuard(isMobileScreen)
   perfGuard.setOnChange((q) => {
+    const low = q === 'low'
     renderer?.setParticleCap(perfGuard!.getParticleCap())
     renderer?.setBloomDprFactor(perfGuard!.getBloomDprFactor())
+    renderer?.setLiteMode?.(isMobileScreen || low)
+    renderer?.setBloomEnabled?.(!(isMobileScreen || low))
+    renderer?.setDetectionIntervalMs?.(isMobileScreen ? (low ? 66 : 33) : low ? 33 : 0)
+    setCameraGradeLite(isMobileScreen || low)
+    dprCap = low ? 1 : baseDprCap()
+    applySize()
     hud?.addEvent({
       type: 'pluck',
       text: `performance → quality ${q}`,
@@ -627,6 +655,10 @@ export async function startApp(demo: boolean): Promise<void> {
   })
   renderer.setParticleCap(perfGuard.getParticleCap())
   renderer.setBloomDprFactor(perfGuard.getBloomDprFactor())
+  renderer.setLiteMode?.(isMobileScreen)
+  renderer.setBloomEnabled?.(!isMobileScreen)
+  renderer.setDetectionIntervalMs?.(isMobileScreen ? 33 : 0)
+  setCameraGradeLite(isMobileScreen)
 
   // Apply theme
   applyTheme(loadTheme())
@@ -780,6 +812,8 @@ export async function stopApp(): Promise<void> {
   resizeObserver?.disconnect()
   resizeObserver = null
   window.removeEventListener('resize', applySize)
+  window.removeEventListener('orientationchange', applySize)
+  window.visualViewport?.removeEventListener('resize', applySize)
 
   // 9. Remove app DOM and remount the landing page.
   const app = document.getElementById('app')!
