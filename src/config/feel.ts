@@ -187,6 +187,9 @@ export let STRETCH_PINCH_RING_OPACITY = 0.7
 /** CSS px: font size of the live note name above a stretching string. */
 export let STRETCH_NOTE_FONT_CSS_PX = 22
 
+/** ms: a grabbed string's pinch may flicker this long before the grab releases. */
+export let GRAB_PINCH_RELEASE_MS = 150
+
 /** CSS px: radius of the soft ring around the pinch point while adjusting a string. */
 export let GRAB_RING_DIAMETER_PX = 14
 
@@ -695,6 +698,7 @@ for (const [key, get, set] of [
   ['STRETCH_PINCH_RING_WIDTH_CSS_PX', () => STRETCH_PINCH_RING_WIDTH_CSS_PX, (v: number) => { STRETCH_PINCH_RING_WIDTH_CSS_PX = v }],
   ['STRETCH_PINCH_RING_OPACITY', () => STRETCH_PINCH_RING_OPACITY, (v: number) => { STRETCH_PINCH_RING_OPACITY = v }],
   ['STRETCH_NOTE_FONT_CSS_PX', () => STRETCH_NOTE_FONT_CSS_PX, (v: number) => { STRETCH_NOTE_FONT_CSS_PX = v }],
+  ['GRAB_PINCH_RELEASE_MS', () => GRAB_PINCH_RELEASE_MS, (v: number) => { GRAB_PINCH_RELEASE_MS = v }],
   ['GRAB_RING_DIAMETER_PX', () => GRAB_RING_DIAMETER_PX, (v: number) => { GRAB_RING_DIAMETER_PX = v }],
   ['GRAB_RING_OPACITY', () => GRAB_RING_OPACITY, (v: number) => { GRAB_RING_OPACITY = v }],
   ['STRING_PLUCK_FADE_MS', () => STRING_PLUCK_FADE_MS, (v: number) => { STRING_PLUCK_FADE_MS = v }],

@@ -276,7 +276,10 @@ describe('grab, adjust and drag-off delete', () => {
     expect(engine.allStrings[0]!.noteIndex).toBeGreaterThan(before)
     expect(engine.stringCount).toBe(1)
 
+    // Release persists past GRAB_PINCH_RELEASE_MS -> grab ends.
     engine.update([hand(2, false, 700, 300)], [], 1500)
+    expect(engine.grabView?.mode).toBe('end')
+    engine.update([hand(2, false, 700, 300)], [], 1650)
     expect(engine.grabView).toBeNull()
   })
 
@@ -309,6 +312,32 @@ describe('grab, adjust and drag-off delete', () => {
     expect(engine.stringCount).toBe(0)
     expect(removed).toEqual([stringId])
     expect(engine.grabView).toBeNull()
+  })
+
+  it('keeps the grab through a brief pinch flicker, releases after the grace window', () => {
+    const { engine } = makeEngine()
+    makeString(engine)
+
+    engine.update([hand(2, true, 500, 320)], [], 1300)
+    expect(engine.grabView?.mode).toBe('move')
+
+    // Fast movement flickers the pinch off for 100 ms: grab survives and the
+    // string holds its position.
+    engine.update([hand(2, false, 560, 320)], [], 1350)
+    expect(engine.grabView?.mode).toBe('move')
+    expect(engine.allStrings[0]!.p1.x).toBeCloseTo(200 / TEST_W, 4)
+
+    // Pinch back on before GRAB_PINCH_RELEASE_MS: motion resumes.
+    engine.update([hand(2, true, 560, 320)], [], 1400)
+    expect(engine.grabView?.mode).toBe('move')
+    expect(engine.allStrings[0]!.p1.x).toBeCloseTo((200 + 60) / TEST_W, 4)
+
+    // A release that persists past the grace window ends the grab.
+    engine.update([hand(2, false, 560, 320)], [], 1450)
+    expect(engine.grabView?.mode).toBe('move')
+    engine.update([hand(2, false, 560, 320)], [], 1600)
+    expect(engine.grabView).toBeNull()
+    expect(engine.stringCount).toBe(1)
   })
 
   it('does not flicker the note at a boundary while dragging an end', () => {

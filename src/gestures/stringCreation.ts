@@ -16,6 +16,7 @@ import {
   PLUCK_TAP_MIN_SPEED,
   PLUCK_TAP_NEAR_DISTANCE,
   HAND_DISAPPEAR_MS,
+  GRAB_PINCH_RELEASE_MS,
   REPINCH_GRACE_MS,
   STRETCH_PINCH_RELEASE_MS,
   STRETCH_PINCH_RELAXED_OFF_RATIO,
@@ -135,6 +136,8 @@ interface GrabState {
   lastPoint: { x: number; y: number }
   /** First frame the grabbed hand was missing; release after HAND_DISAPPEAR_MS. */
   missingSince: number | null
+  /** First frame the grabbed hand stopped pinching; release after GRAB_PINCH_RELEASE_MS. */
+  releaseStartedAt: number | null
 }
 
 export interface StringCreationEngineOptions {
@@ -427,8 +430,13 @@ export class StringCreationEngine {
 
     const grab = this.activeGrab
     if (grab !== null) {
-      const point = this.getHandPinchPoint(grab.handId, hands)
-      if (point !== undefined) this.applyGrabPoint(point)
+      const hand = hands.find(function (h) { return h.id === grab!.handId })
+      // Only follow the pinch while the grab is actually gripping; during the
+      // release-grace window the string holds its last position.
+      if (hand !== undefined && hand.pinch) {
+        const point = handPoint(hand)
+        if (point !== undefined) this.applyGrabPoint(point)
+      }
     }
   }
 
@@ -798,10 +806,16 @@ export class StringCreationEngine {
       }
       grab.missingSince = null
       if (!hand.pinch) {
-        // Release: the string stays exactly where the last frame put it.
-        this.activeGrab = null
-        return false
+        // Pinch flicker (fast movement opens the fingers slightly) must not
+        // drop the grab instantly: hold the string in place until the release
+        // persists GRAB_PINCH_RELEASE_MS, mirroring the stretch release rule.
+        grab.releaseStartedAt ??= now
+        if (now - grab.releaseStartedAt >= GRAB_PINCH_RELEASE_MS) {
+          this.activeGrab = null
+        }
+        return true
       }
+      grab.releaseStartedAt = null
       const point = handPoint(hand)
       if (point !== undefined) this.applyGrabPoint(point)
       return true
@@ -886,6 +900,7 @@ export class StringCreationEngine {
       noteIndex: target.string.noteIndex,
       lastPoint: { x: point.x, y: point.y },
       missingSince: null,
+      releaseStartedAt: null,
     }
     this.applyGrabPoint(point)
   }
