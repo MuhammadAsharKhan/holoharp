@@ -120,6 +120,39 @@ export let STRING_PLUCK_WOBBLE_CSS_PX = 12
 /** Hz: vibration frequency of a plucked string. */
 export let STRING_PLUCK_WOBBLE_HZ = 14
 
+/** CSS px: width of the soft glow stroke under each string. */
+export let STRING_GLOW_WIDTH_CSS_PX = 5
+
+/** 0..1: opacity of the soft glow stroke under each string. */
+export let STRING_GLOW_OPACITY = 0.35
+
+/** CSS px: radius of the glowing dot at each string end (5 px dot). */
+export let STRING_ENDPOINT_DOT_RADIUS_CSS_PX = 2.5
+
+/** CSS px: radius of the soft halo around each endpoint dot. */
+export let STRING_ENDPOINT_DOT_GLOW_CSS_PX = 5
+
+/** CSS px: vertical gap between a string end and its note name above it. */
+export let NOTE_LABEL_RISE_CSS_PX = 12
+
+/** CSS px: diameter of the soft ring around each pinch point while stretching. */
+export let STRETCH_PINCH_RING_DIAMETER_PX = 14
+
+/** CSS px: stroke width of the stretch pinch ring. */
+export let STRETCH_PINCH_RING_WIDTH_CSS_PX = 1.5
+
+/** 0..1: opacity of the stretch pinch ring. */
+export let STRETCH_PINCH_RING_OPACITY = 0.7
+
+/** CSS px: font size of the live note name above a stretching string. */
+export let STRETCH_NOTE_FONT_CSS_PX = 22
+
+/** CSS px: radius of the soft ring around the pinch point while adjusting a string. */
+export let GRAB_RING_DIAMETER_PX = 14
+
+/** 0..1: opacity of the grab highlight ring. */
+export let GRAB_RING_OPACITY = 0.7
+
 /** CSS px: note name text size under each string and beside a stretched string. */
 export let NOTE_LABEL_FONT_CSS_PX = 13
 
@@ -610,6 +643,17 @@ for (const [key, get, set] of [
   ['STRING_CORE_WIDTH_CSS_PX', () => STRING_CORE_WIDTH_CSS_PX, (v: number) => { STRING_CORE_WIDTH_CSS_PX = v }],
   ['STRING_OPACITY', () => STRING_OPACITY, (v: number) => { STRING_OPACITY = v }],
   ['STRING_ENDPOINT_RADIUS_CSS_PX', () => STRING_ENDPOINT_RADIUS_CSS_PX, (v: number) => { STRING_ENDPOINT_RADIUS_CSS_PX = v }],
+  ['STRING_GLOW_WIDTH_CSS_PX', () => STRING_GLOW_WIDTH_CSS_PX, (v: number) => { STRING_GLOW_WIDTH_CSS_PX = v }],
+  ['STRING_GLOW_OPACITY', () => STRING_GLOW_OPACITY, (v: number) => { STRING_GLOW_OPACITY = v }],
+  ['STRING_ENDPOINT_DOT_RADIUS_CSS_PX', () => STRING_ENDPOINT_DOT_RADIUS_CSS_PX, (v: number) => { STRING_ENDPOINT_DOT_RADIUS_CSS_PX = v }],
+  ['STRING_ENDPOINT_DOT_GLOW_CSS_PX', () => STRING_ENDPOINT_DOT_GLOW_CSS_PX, (v: number) => { STRING_ENDPOINT_DOT_GLOW_CSS_PX = v }],
+  ['NOTE_LABEL_RISE_CSS_PX', () => NOTE_LABEL_RISE_CSS_PX, (v: number) => { NOTE_LABEL_RISE_CSS_PX = v }],
+  ['STRETCH_PINCH_RING_DIAMETER_PX', () => STRETCH_PINCH_RING_DIAMETER_PX, (v: number) => { STRETCH_PINCH_RING_DIAMETER_PX = v }],
+  ['STRETCH_PINCH_RING_WIDTH_CSS_PX', () => STRETCH_PINCH_RING_WIDTH_CSS_PX, (v: number) => { STRETCH_PINCH_RING_WIDTH_CSS_PX = v }],
+  ['STRETCH_PINCH_RING_OPACITY', () => STRETCH_PINCH_RING_OPACITY, (v: number) => { STRETCH_PINCH_RING_OPACITY = v }],
+  ['STRETCH_NOTE_FONT_CSS_PX', () => STRETCH_NOTE_FONT_CSS_PX, (v: number) => { STRETCH_NOTE_FONT_CSS_PX = v }],
+  ['GRAB_RING_DIAMETER_PX', () => GRAB_RING_DIAMETER_PX, (v: number) => { GRAB_RING_DIAMETER_PX = v }],
+  ['GRAB_RING_OPACITY', () => GRAB_RING_OPACITY, (v: number) => { GRAB_RING_OPACITY = v }],
   ['STRING_PLUCK_FADE_MS', () => STRING_PLUCK_FADE_MS, (v: number) => { STRING_PLUCK_FADE_MS = v }],
   ['STRING_PLUCK_WOBBLE_CSS_PX', () => STRING_PLUCK_WOBBLE_CSS_PX, (v: number) => { STRING_PLUCK_WOBBLE_CSS_PX = v }],
   ['STRING_PLUCK_WOBBLE_HZ', () => STRING_PLUCK_WOBBLE_HZ, (v: number) => { STRING_PLUCK_WOBBLE_HZ = v }],
