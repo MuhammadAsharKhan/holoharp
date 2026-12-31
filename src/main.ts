@@ -146,6 +146,33 @@ const STARTUP_GATE_HTML = `
 const DEBUG_MODE = new URLSearchParams(window.location.search).get('debug') === '1'
 if (DEBUG_MODE) document.documentElement.dataset.debug = '1'
 
+// ---- ?debug=1 measured stats overlay (fps / detection) ----
+
+let debugStatsEl: HTMLElement | null = null
+let debugStatsLastUpdate = -Infinity
+
+function ensureDebugStats(): HTMLElement | null {
+  if (!DEBUG_MODE) return null
+  if (debugStatsEl !== null) return debugStatsEl
+  const el = document.createElement('div')
+  el.id = 'debug-stats'
+  el.className = 'debug-stats'
+  el.setAttribute('aria-hidden', 'true')
+  document.body.appendChild(el)
+  debugStatsEl = el
+  return el
+}
+
+function updateDebugStats(snapshot: { fps: number; inferenceMs: number; hands: number }): void {
+  const el = ensureDebugStats()
+  if (el === null) return
+  const now = performance.now()
+  if (now - debugStatsLastUpdate < 250) return
+  debugStatsLastUpdate = now
+  el.textContent =
+    `fps ${snapshot.fps.toFixed(0)}  ·  detect ${snapshot.inferenceMs.toFixed(1)} ms  ·  hands ${snapshot.hands}`
+}
+
 // ---- Module state ----
 
 let view: 'landing' | 'app' = 'landing'
@@ -1080,6 +1107,7 @@ export async function startApp(demo: boolean): Promise<void> {
   })
 
   renderer = new Renderer(ctx, video, tracker, engine, mapping, (snapshot) => {
+    updateDebugStats(snapshot)
     if (!demoMode?.getEnabled()) liveHint?.notifyHands(snapshot.hands)
   })
   rendererReady = true
@@ -1092,8 +1120,12 @@ export async function startApp(demo: boolean): Promise<void> {
     perfQualityLow = quality === 'low'
     dprCap = perfQualityLow ? 1 : baseDprCap()
     applySize()
+    renderer?.setQuality?.(quality)
+    renderer?.setParticleCap?.(perfGuard?.getParticleCap() ?? 600)
     renderer?.setDetectionIntervalMs?.(currentDetectionIntervalMs())
   })
+  renderer.setQuality?.('high')
+  renderer.setParticleCap?.(perfGuard.getParticleCap())
   renderer.setDetectionIntervalMs?.(currentDetectionIntervalMs())
   renderer.setLiteMode?.(isMobileScreen)
   setCameraGradeLite(isMobileScreen)

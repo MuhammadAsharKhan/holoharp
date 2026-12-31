@@ -259,6 +259,25 @@ canvas#main-canvas {
   flex: 1 1 auto;
 }
 
+/* ---- ?debug=1 measured stats overlay ---- */
+
+.debug-stats {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--white);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
 /* ---- Debug feel panel (?debug=1 only) ---- */
 
 .feel-panel {

@@ -33,6 +33,7 @@ const INDEX_TIP = 8
 
 export class HandOverlay {
   private quality: 'high' | 'medium' | 'low' = 'high'
+  private trailScale = 1
   /** Per hand id -> per tip id -> recent positions (canvas px). */
   private readonly trails = new Map<number, Map<number, TrailPoint[]>>()
 
@@ -45,8 +46,9 @@ export class HandOverlay {
     _cool: string,
   ): void {}
 
-  setQuality(quality: 'high' | 'medium' | 'low'): void {
+  setQuality(quality: 'high' | 'medium' | 'low', trailScale = 1): void {
     this.quality = quality
+    this.trailScale = Math.max(0, Math.min(1, trailScale))
   }
 
   draw(
@@ -99,7 +101,8 @@ export class HandOverlay {
       trail.push({ x: p.x, y: p.y, time: now })
       const cutoff = now - HAND_TRAIL_FADE_MS
       while (trail.length > 0 && trail[0]!.time < cutoff) trail.shift()
-      while (trail.length > HAND_TRAIL_MAX_POINTS) trail.shift()
+      const maxPoints = Math.max(2, Math.round(HAND_TRAIL_MAX_POINTS * this.trailScale))
+      while (trail.length > maxPoints) trail.shift()
     }
   }
 

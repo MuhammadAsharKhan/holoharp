@@ -120,14 +120,45 @@ export let STRING_OPACITY = 0.8
 /** CSS px: radius of the 4px white endpoint circles. */
 export let STRING_ENDPOINT_RADIUS_CSS_PX = 2
 
-/** ms: pluck flash and vibration settle time. */
-export let STRING_PLUCK_FADE_MS = 600
+/** ms: pluck bend, flash and vibration settle time (~700 ms decay). */
+export let STRING_PLUCK_FADE_MS = 700
 
-/** CSS px: maximum sideways vibration at the middle of a plucked string. */
-export let STRING_PLUCK_WOBBLE_CSS_PX = 12
+/** CSS px: minimum sideways bend at the contact point for a gentle pluck. */
+export let STRING_PLUCK_BEND_MIN_CSS_PX = 4
+
+/** CSS px: maximum sideways bend at the contact point for a hard pluck. */
+export let STRING_PLUCK_BEND_MAX_CSS_PX = 14
+
+/** ms: window where the string follows the plucking finger a few pixels. */
+export let STRING_PLUCK_FOLLOW_MS = 140
+
+/** CSS px: cap on how far the string follows the finger after a pluck. */
+export let STRING_PLUCK_FOLLOW_MAX_CSS_PX = 6
+
+/** ms: lifetime of the white flash at the pluck contact point. */
+export let STRING_PLUCK_FLASH_MS = 300
+
+/** CSS px: base radius of the pluck contact flash. */
+export let STRING_PLUCK_FLASH_RADIUS_CSS_PX = 9
 
 /** Hz: vibration frequency of a plucked string. */
 export let STRING_PLUCK_WOBBLE_HZ = 14
+
+/** Count: tiny sparks spawned per pluck on the highest quality tier. */
+export let PLUCK_SPARK_COUNT = 6
+
+/** Count: sparks per pluck on the medium quality tier. */
+export let PLUCK_SPARK_COUNT_MEDIUM = 3
+
+/** ms: spark lifetime; all sparks fade within this window. */
+export let PLUCK_SPARK_LIFE_MS = 300
+
+/** CSS px: spark dot size. */
+export let PLUCK_SPARK_SIZE_CSS_PX = 2
+
+/** CSS px/s: spark launch speed range. */
+export let PLUCK_SPARK_SPEED_MIN_CSS_PX_S = 60
+export let PLUCK_SPARK_SPEED_MAX_CSS_PX_S = 220
 
 /** CSS px: width of the soft glow stroke under each string. */
 export let STRING_GLOW_WIDTH_CSS_PX = 5
@@ -667,8 +698,19 @@ for (const [key, get, set] of [
   ['GRAB_RING_DIAMETER_PX', () => GRAB_RING_DIAMETER_PX, (v: number) => { GRAB_RING_DIAMETER_PX = v }],
   ['GRAB_RING_OPACITY', () => GRAB_RING_OPACITY, (v: number) => { GRAB_RING_OPACITY = v }],
   ['STRING_PLUCK_FADE_MS', () => STRING_PLUCK_FADE_MS, (v: number) => { STRING_PLUCK_FADE_MS = v }],
-  ['STRING_PLUCK_WOBBLE_CSS_PX', () => STRING_PLUCK_WOBBLE_CSS_PX, (v: number) => { STRING_PLUCK_WOBBLE_CSS_PX = v }],
+  ['STRING_PLUCK_BEND_MIN_CSS_PX', () => STRING_PLUCK_BEND_MIN_CSS_PX, (v: number) => { STRING_PLUCK_BEND_MIN_CSS_PX = v }],
+  ['STRING_PLUCK_BEND_MAX_CSS_PX', () => STRING_PLUCK_BEND_MAX_CSS_PX, (v: number) => { STRING_PLUCK_BEND_MAX_CSS_PX = v }],
+  ['STRING_PLUCK_FOLLOW_MS', () => STRING_PLUCK_FOLLOW_MS, (v: number) => { STRING_PLUCK_FOLLOW_MS = v }],
+  ['STRING_PLUCK_FOLLOW_MAX_CSS_PX', () => STRING_PLUCK_FOLLOW_MAX_CSS_PX, (v: number) => { STRING_PLUCK_FOLLOW_MAX_CSS_PX = v }],
+  ['STRING_PLUCK_FLASH_MS', () => STRING_PLUCK_FLASH_MS, (v: number) => { STRING_PLUCK_FLASH_MS = v }],
+  ['STRING_PLUCK_FLASH_RADIUS_CSS_PX', () => STRING_PLUCK_FLASH_RADIUS_CSS_PX, (v: number) => { STRING_PLUCK_FLASH_RADIUS_CSS_PX = v }],
   ['STRING_PLUCK_WOBBLE_HZ', () => STRING_PLUCK_WOBBLE_HZ, (v: number) => { STRING_PLUCK_WOBBLE_HZ = v }],
+  ['PLUCK_SPARK_COUNT', () => PLUCK_SPARK_COUNT, (v: number) => { PLUCK_SPARK_COUNT = v }],
+  ['PLUCK_SPARK_COUNT_MEDIUM', () => PLUCK_SPARK_COUNT_MEDIUM, (v: number) => { PLUCK_SPARK_COUNT_MEDIUM = v }],
+  ['PLUCK_SPARK_LIFE_MS', () => PLUCK_SPARK_LIFE_MS, (v: number) => { PLUCK_SPARK_LIFE_MS = v }],
+  ['PLUCK_SPARK_SIZE_CSS_PX', () => PLUCK_SPARK_SIZE_CSS_PX, (v: number) => { PLUCK_SPARK_SIZE_CSS_PX = v }],
+  ['PLUCK_SPARK_SPEED_MIN_CSS_PX_S', () => PLUCK_SPARK_SPEED_MIN_CSS_PX_S, (v: number) => { PLUCK_SPARK_SPEED_MIN_CSS_PX_S = v }],
+  ['PLUCK_SPARK_SPEED_MAX_CSS_PX_S', () => PLUCK_SPARK_SPEED_MAX_CSS_PX_S, (v: number) => { PLUCK_SPARK_SPEED_MAX_CSS_PX_S = v }],
   ['NOTE_LABEL_FONT_CSS_PX', () => NOTE_LABEL_FONT_CSS_PX, (v: number) => { NOTE_LABEL_FONT_CSS_PX = v }],
   ['NOTE_LABEL_OFFSET_CSS_PX', () => NOTE_LABEL_OFFSET_CSS_PX, (v: number) => { NOTE_LABEL_OFFSET_CSS_PX = v }],
   ['NOTE_LABEL_MARGIN_CSS_PX', () => NOTE_LABEL_MARGIN_CSS_PX, (v: number) => { NOTE_LABEL_MARGIN_CSS_PX = v }],

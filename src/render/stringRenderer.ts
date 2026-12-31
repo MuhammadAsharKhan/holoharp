@@ -17,6 +17,7 @@ import {
   NOTE_LABEL_FONT_CSS_PX,
   NOTE_LABEL_MARGIN_CSS_PX,
   NOTE_LABEL_RISE_CSS_PX,
+  PLUCK_VOLUME_REF_SPEED,
   STRING_COUNT_FONT_CSS_PX,
   STRING_COUNT_LABEL_FADE_MS,
   STRING_COUNT_LABEL_MS,
@@ -36,8 +37,13 @@ import {
   STRING_GLOW_OPACITY,
   STRING_GLOW_WIDTH_CSS_PX,
   STRING_OPACITY,
+  STRING_PLUCK_BEND_MAX_CSS_PX,
+  STRING_PLUCK_BEND_MIN_CSS_PX,
   STRING_PLUCK_FADE_MS,
-  STRING_PLUCK_WOBBLE_CSS_PX,
+  STRING_PLUCK_FLASH_MS,
+  STRING_PLUCK_FLASH_RADIUS_CSS_PX,
+  STRING_PLUCK_FOLLOW_MAX_CSS_PX,
+  STRING_PLUCK_FOLLOW_MS,
   STRING_PLUCK_WOBBLE_HZ,
 } from '../config/feel'
 
@@ -80,6 +86,10 @@ export function pitchColor(frequency: number): string {
 
 interface PluckEffect {
   readonly started: number
+  /** Contact point in normalized canvas coordinates. */
+  readonly hit: PointLike
+  /** Finger speed at crossing (short sides/sec); harder pluck = larger bend. */
+  readonly speed: number
 }
 
 interface StretchView {
@@ -115,6 +125,24 @@ export function wobbleDisplacement(
   if (t <= 0 || t >= 1) return 0
   const envelope = 1 - t
   return Math.sin(2 * Math.PI * frequencyHz * t) * amplitude * envelope
+}
+
+/** Bend amplitude (CSS px) for a pluck speed; harder pluck = larger bend. */
+export function pluckBendAmplitude(speedShortSidePerSec: number): number {
+  const norm = Math.max(0, Math.min(1, speedShortSidePerSec / PLUCK_VOLUME_REF_SPEED))
+  return STRING_PLUCK_BEND_MIN_CSS_PX + norm * (STRING_PLUCK_BEND_MAX_CSS_PX - STRING_PLUCK_BEND_MIN_CSS_PX)
+}
+
+/** Segments used to draw a bending string (ends stay exactly fixed). */
+const PLUCK_PATH_SEGMENTS = 14
+
+/**
+ * Lateral offset weight along the string: 0 at both ends, 1 at the contact
+ * point, linear on each side. The bend is pinned to where the finger crossed.
+ */
+function bendWeight(s: number, hitT: number): number {
+  const denom = s <= hitT ? Math.max(hitT, 1e-3) : Math.max(1 - hitT, 1e-3)
+  return Math.min(1, s <= hitT ? s / denom : (1 - s) / denom)
 }
 
 /** Control point pulling the midpoint of chord (p0, p1) by `sag` px along its normal. */
@@ -248,8 +276,8 @@ export class StringRenderer {
   private countChangedAt = -Infinity
 
   /** Register a pluck on a fixed string. */
-  notePlucked(stringId: string, _hitPoint: PointLike, started: number): void {
-    this.effects.set(stringId, { started })
+  notePlucked(stringId: string, hitPoint: PointLike, started: number, speed = 0): void {
+    this.effects.set(stringId, { started, hit: { x: hitPoint.x, y: hitPoint.y }, speed })
   }
 
   retireEffect(stringId: string): void {
@@ -278,6 +306,7 @@ export class StringRenderer {
     canvasHeight: number,
     unit = 1,
     grabbedId: string | null = null,
+    followPoints?: ReadonlyArray<PointLike>,
   ): void {
     const fadeMs = Math.max(1, STRING_PLUCK_FADE_MS)
     for (const s of strings) {
@@ -285,17 +314,8 @@ export class StringRenderer {
       const age = effect === undefined ? Infinity : now - effect.started
       if (age >= fadeMs) this.effects.delete(s.id)
 
-      const energy = effect !== undefined && age >= 0 && age < fadeMs ? 1 - age / fadeMs : 0
-      const wobble =
-        effect !== undefined && age >= 0 && age < fadeMs
-          ? wobbleDisplacement(
-              now,
-              effect.started,
-              fadeMs,
-              STRING_PLUCK_WOBBLE_CSS_PX * unit,
-              STRING_PLUCK_WOBBLE_HZ,
-            )
-          : 0
+      const plucking = effect !== undefined && age >= 0 && age < fadeMs
+      const energy = plucking ? 1 - age / fadeMs : 0
 
       const p1 = toCanvasPx(s.p1, canvasWidth, canvasHeight)
       const p2 = toCanvasPx(s.p2, canvasWidth, canvasHeight)
@@ -306,18 +326,30 @@ export class StringRenderer {
         (STRING_OPACITY + (1 - STRING_OPACITY) * energy) * (grabbed ? 1.25 : 1),
       )
 
-      ctx.save()
-      traceStringPath(ctx, p1, p2, wobble)
-      strokeStringGlow(ctx, color, STRING_GLOW_WIDTH_CSS_PX * unit, STRING_GLOW_OPACITY * alpha)
-      ctx.restore()
+      if (plucking && effect !== undefined) {
+        this.strokeBendingString(ctx, p1, p2, effect, age, now, canvasWidth, canvasHeight, unit, color, alpha, followPoints)
+      } else {
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(p1.x, p1.y)
+        ctx.lineTo(p2.x, p2.y)
+        strokeStringGlow(ctx, color, STRING_GLOW_WIDTH_CSS_PX * unit, STRING_GLOW_OPACITY * alpha)
+        ctx.restore()
 
-      ctx.save()
-      traceStringPath(ctx, p1, p2, wobble)
-      strokeStringGlow(ctx, CORE_WHITE, STRING_CORE_WIDTH_CSS_PX * unit, alpha)
-      ctx.restore()
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(p1.x, p1.y)
+        ctx.lineTo(p2.x, p2.y)
+        strokeStringGlow(ctx, CORE_WHITE, STRING_CORE_WIDTH_CSS_PX * unit, alpha)
+        ctx.restore()
+      }
 
       drawEndpointDot(ctx, p1.x, p1.y, color, unit, alpha)
       drawEndpointDot(ctx, p2.x, p2.y, color, unit, alpha)
+
+      if (plucking && effect !== undefined) {
+        this.drawPluckFlash(ctx, effect, age, canvasWidth, canvasHeight, unit)
+      }
 
       const left = p1.x <= p2.x ? p1 : p2
       this.drawNoteLabel(
@@ -330,6 +362,119 @@ export class StringRenderer {
         unit,
       )
     }
+  }
+
+  /**
+   * String mid-pluck: a polyline that bends at the contact point. The bend is
+   * the damped vibration plus a short finger-follow, both pinned to the hit
+   * point and tapering to zero at the fixed ends.
+   */
+  private strokeBendingString(
+    ctx: CanvasRenderingContext2D,
+    p1: PointLike,
+    p2: PointLike,
+    effect: PluckEffect,
+    age: number,
+    now: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    unit: number,
+    color: string,
+    alpha: number,
+    followPoints: ReadonlyArray<PointLike> | undefined,
+  ): void {
+    const dx = p2.x - p1.x
+    const dy = p2.y - p1.y
+    const len = Math.hypot(dx, dy)
+    if (len < 0.5) return
+    const ux = dx / len
+    const uy = dy / len
+    const nx = -uy
+    const ny = ux
+
+    const hit = toCanvasPx(effect.hit, canvasWidth, canvasHeight)
+    const hitT = Math.max(0, Math.min(1, ((hit.x - p1.x) * ux + (hit.y - p1.y) * uy) / len))
+
+    const fadeMs = Math.max(1, STRING_PLUCK_FADE_MS)
+    const bendCss = pluckBendAmplitude(effect.speed) * unit
+    const vib = wobbleDisplacement(now, effect.started, fadeMs, bendCss * 0.9, STRING_PLUCK_WOBBLE_HZ)
+
+    // Finger-follow: string trails the plucking finger a few px, briefly.
+    let fx = 0
+    let fy = 0
+    if (age < STRING_PLUCK_FOLLOW_MS && followPoints !== undefined && followPoints.length > 0) {
+      let best: PointLike | null = null
+      let bestD = Infinity
+      for (const fp of followPoints) {
+        const ddx = fp.x - hit.x
+        const ddy = fp.y - hit.y
+        const d = ddx * ddx + ddy * ddy
+        if (d < bestD) {
+          bestD = d
+          best = fp
+        }
+      }
+      if (best !== null) {
+        const fdx = best.x - hit.x
+        const fdy = best.y - hit.y
+        const fl = Math.hypot(fdx, fdy)
+        const cap = STRING_PLUCK_FOLLOW_MAX_CSS_PX * unit
+        const scale = fl > cap && fl > 0 ? cap / fl : 1
+        const env = 1 - age / STRING_PLUCK_FOLLOW_MS
+        fx = fdx * scale * env
+        fy = fdy * scale * env
+      }
+    }
+
+    const points: Array<{ x: number; y: number }> = []
+    for (let i = 0; i <= PLUCK_PATH_SEGMENTS; i += 1) {
+      const s = i / PLUCK_PATH_SEGMENTS
+      const w = bendWeight(s, hitT)
+      const off = w * vib
+      points.push({
+        x: p1.x + dx * s + nx * off + fx * w,
+        y: p1.y + dy * s + ny * off + fy * w,
+      })
+    }
+
+    const trace = (): void => {
+      ctx.beginPath()
+      ctx.moveTo(points[0]!.x, points[0]!.y)
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i]!.x, points[i]!.y)
+    }
+    ctx.save()
+    trace()
+    strokeStringGlow(ctx, color, STRING_GLOW_WIDTH_CSS_PX * unit, STRING_GLOW_OPACITY * alpha)
+    ctx.restore()
+
+    ctx.save()
+    trace()
+    strokeStringGlow(ctx, CORE_WHITE, STRING_CORE_WIDTH_CSS_PX * unit, alpha)
+    ctx.restore()
+  }
+
+  /** Brief white flash at the pluck contact point (<= STRING_PLUCK_FLASH_MS). */
+  private drawPluckFlash(
+    ctx: CanvasRenderingContext2D,
+    effect: PluckEffect,
+    age: number,
+    canvasWidth: number,
+    canvasHeight: number,
+    unit: number,
+  ): void {
+    const flashMs = Math.max(1, STRING_PLUCK_FLASH_MS)
+    if (age < 0 || age >= flashMs) return
+    const t = age / flashMs
+    const hit = toCanvasPx(effect.hit, canvasWidth, canvasHeight)
+    const radius = STRING_PLUCK_FLASH_RADIUS_CSS_PX * unit * (0.5 + 1.4 * t)
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.globalAlpha = (1 - t) * 0.85
+    ctx.fillStyle = WHITE
+    ctx.beginPath()
+    ctx.arc(hit.x, hit.y, radius, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
   }
 
   /** Small italic serif note name just above a string end, no box. */

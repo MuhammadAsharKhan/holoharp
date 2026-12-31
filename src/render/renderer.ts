@@ -12,15 +12,25 @@
  */
 
 import { createCoverFitMapping } from '../tracking/coordinateMapper'
-import { aspectRatio } from '../coordinates'
+import { aspectRatio, toCanvasPx } from '../coordinates'
 import { HandTracker } from '../tracking/handTracker'
 import { frameAgeMs, type TelemetrySnapshot } from './telemetry'
 import { StringCreationEngine } from '../gestures/stringCreation'
 import { drawCameraFrame } from './cameraGrade'
 import { HandOverlay } from './handOverlay'
-import { StringRenderer } from './stringRenderer'
+import { ParticlePool } from './particles'
+import { pitchColor, StringRenderer } from './stringRenderer'
 import { SmoothHands } from './smoothHands'
 import type { SmoothHandTip } from './smoothHands'
+import {
+  PERF_QUALITY_PROFILES,
+  PLUCK_SPARK_COUNT,
+  PLUCK_SPARK_COUNT_MEDIUM,
+  PLUCK_SPARK_LIFE_MS,
+  PLUCK_SPARK_SIZE_CSS_PX,
+  PLUCK_SPARK_SPEED_MAX_CSS_PX_S,
+  PLUCK_SPARK_SPEED_MIN_CSS_PX_S,
+} from '../config/feel'
 
 interface FrameHand {
   readonly id: number
@@ -51,6 +61,7 @@ export class Renderer {
   private readonly hands = new HandOverlay()
   private readonly strings = new StringRenderer()
   private readonly smooth = new SmoothHands()
+  private readonly particles = new ParticlePool()
   private readonly pinchRatios = new Float64Array(2)
 
   private lastFpsSample = 0
@@ -63,6 +74,7 @@ export class Renderer {
   private lastVideoTimeSeen = -1
   private lastFrameChangeAt = 0
   private quality: 'high' | 'medium' | 'low' = 'high'
+  private lastParticleNow = -1
 
   getFps(): number {
     return this.fps
@@ -97,9 +109,55 @@ export class Renderer {
     stringId: string,
     hitPoint: { x: number; y: number },
     started: number,
-    _speedShortSidePerSec: number,
+    speedShortSidePerSec: number,
   ): void {
-    this.strings.notePlucked(stringId, hitPoint, started)
+    this.strings.notePlucked(stringId, hitPoint, started, speedShortSidePerSec)
+    this.spawnPluckSparks(stringId, hitPoint)
+  }
+
+  /** Up to PLUCK_SPARK_COUNT tiny sparks at the contact point; low tier drops them. */
+  private spawnPluckSparks(
+    stringId: string,
+    hitPoint: { x: number; y: number },
+  ): void {
+    const count =
+      this.quality === 'low' ? 0 : this.quality === 'medium' ? PLUCK_SPARK_COUNT_MEDIUM : PLUCK_SPARK_COUNT
+    if (count <= 0) return
+    const canvas = this.ctx.canvas
+    const record = this.engine.allStrings.find((s) => s.id === stringId)
+    if (record === undefined) return
+    const unit = canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1
+
+    const p1 = toCanvasPx(record.p1, canvas.width, canvas.height)
+    const p2 = toCanvasPx(record.p2, canvas.width, canvas.height)
+    const dx = p2.x - p1.x
+    const dy = p2.y - p1.y
+    const len = Math.hypot(dx, dy)
+    if (len < 0.5) return
+    // Spark cone centred on the string normal, fanning a little both ways.
+    const baseAngle = Math.atan2(-dx / len, dy / len)
+    const hit = toCanvasPx(hitPoint, canvas.width, canvas.height)
+    const color = pitchColor(record.frequency)
+    const size = PLUCK_SPARK_SIZE_CSS_PX * unit
+
+    for (let i = 0; i < count; i += 1) {
+      const side = i % 2 === 0 ? 1 : -1
+      const angle = baseAngle + side * (0.35 + Math.random() * 0.85)
+      const speed =
+        (PLUCK_SPARK_SPEED_MIN_CSS_PX_S +
+          Math.random() * (PLUCK_SPARK_SPEED_MAX_CSS_PX_S - PLUCK_SPARK_SPEED_MIN_CSS_PX_S)) *
+        unit
+      const life = 140 + Math.random() * (PLUCK_SPARK_LIFE_MS - 140)
+      this.particles.spawn(
+        hit.x,
+        hit.y,
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed,
+        life,
+        size,
+        color,
+      )
+    }
   }
 
   retireEffect(stringId: string): void {
@@ -122,11 +180,10 @@ export class Renderer {
   setQuality(quality: 'high' | 'medium' | 'low'): void {
     this.quality = quality
     this.strings.setQuality(quality)
-    this.hands.setQuality(quality)
+    this.hands.setQuality(quality, PERF_QUALITY_PROFILES[quality].trailLength)
   }
 
-  // Kept as no-ops so PerfGuard callers stay simple; this design has no bloom
-  // or particles, and renders less work on every quality tier.
+  // Kept as no-ops: this design has no bloom layer.
   setThemeColors(
     _accent: string,
     _primary: string,
@@ -135,7 +192,9 @@ export class Renderer {
     _warm: string,
     _cool: string,
   ): void {}
-  setParticleCap(_max: number): void {}
+  setParticleCap(max: number): void {
+    this.particles.setMaxParticles(max)
+  }
   setBloomDprFactor(_factor: number): void {}
   setBloomEnabled(_enabled: boolean): void {}
   setLiteMode(_lite: boolean): void {}
@@ -227,6 +286,7 @@ export class Renderer {
       id: number
       tips: ReadonlyArray<SmoothHandTip>
     }> = []
+    const followPoints: Array<{ x: number; y: number }> = []
     for (let i = 0; i < count; i += 1) {
       const h = trackedHands[i]
       if (h === undefined) continue
@@ -239,6 +299,16 @@ export class Renderer {
         pinchRatio: view.pinchRatio,
       })
       overlayHands.push({ id: view.id, tips: view.tips })
+      // The plucking finger (index tip) of open hands feeds the string's
+      // short follow-the-finger bend after a crossing.
+      if (!view.pinch) {
+        for (const tip of view.tips) {
+          if (tip.tip === 8) {
+            const p = toCanvasPx(tip, width, height)
+            followPoints.push({ x: p.x, y: p.y })
+          }
+        }
+      }
     }
     this.engine.updateFrameGeometry(frameHands)
 
@@ -254,6 +324,7 @@ export class Renderer {
       height,
       pxUnit,
       grabView?.stringId ?? null,
+      followPoints,
     )
     this.strings.drawActiveString(
       this.ctx,
@@ -265,6 +336,13 @@ export class Renderer {
     )
     this.strings.drawGrab(this.ctx, grabView, width, height, pxUnit)
     this.strings.drawStringCount(this.ctx, this.engine.stringCount, now, width, height, pxUnit)
+
+    if (this.lastParticleNow < 0) this.lastParticleNow = now
+    const dt = Math.min(0.1, Math.max(0, (now - this.lastParticleNow) / 1000))
+    this.lastParticleNow = now
+    this.particles.update(dt)
+    this.particles.draw(this.ctx)
+
     this.hands.draw(this.ctx, overlayHands, now, width, height, pxUnit)
 
     this.updateTelemetry(
