@@ -85,14 +85,23 @@ export let STRETCH_RELEASE_HISTORY_MS = 100
 /** ms: maximum age kept in the stretch endpoint history. */
 export let STRETCH_HISTORY_MAX_AGE_MS = 300
 
-/** ms: continuous single-hand pinch-and-hold on a string that deletes it. */
-export let STRING_DELETE_HOLD_MS = 600
-
-/** Short sides: pinch distance to a string that starts the hold-to-delete gesture. */
-export let STRING_DELETE_RADIUS = 28 / 720
-
 /** Strings: FIFO capacity of the string store. */
 export let STRING_MAX_COUNT = 12
+
+/** CSS px: pinch distance to a string end or body that grabs it for adjusting. */
+export let STRING_GRAB_RADIUS_CSS_PX = 32
+
+/** ms: how long the "String removed" notice with Undo stays visible. */
+export let STRING_REMOVED_NOTICE_MS = 1500
+
+/** CSS px: font size of the small italic string-count label (top-left). */
+export let STRING_COUNT_FONT_CSS_PX = 12
+
+/** ms: how long the string-count label stays fully visible after a change. */
+export let STRING_COUNT_LABEL_MS = 1600
+
+/** ms: fade-out time of the string-count label after the visible window. */
+export let STRING_COUNT_LABEL_FADE_MS = 350
 
 /** ms: how long the Undo / Reset harp offer stays visible after Clear all. */
 export let CLEAR_UNDO_OFFER_MS = 5000
@@ -172,14 +181,20 @@ export let STRETCH_DASH_GAP_CSS_PX = 8
 /** CSS px: gap between the stretch midpoint and its note name. */
 export let STRETCH_LABEL_OFFSET_CSS_PX = 14
 
-/** CSS px: hand skeleton line width. */
-export let HAND_LINE_WIDTH_CSS_PX = 1
+/** CSS px: radius of each glowing fingertip dot (non-index fingers). */
+export let HAND_DOT_RADIUS_CSS_PX = 3
 
-/** 0..1: opacity of the thin hand skeleton lines. */
-export let HAND_LINE_OPACITY = 0.35
-
-/** CSS px: radius of the solid white playing-index fingertip dot. */
+/** CSS px: radius of the solid index fingertip dot (slightly larger). */
 export let HAND_INDEX_DOT_RADIUS_CSS_PX = 4
+
+/** ms: fingertip trail lifetime; segments fade and taper over this window. */
+export let HAND_TRAIL_FADE_MS = 180
+
+/** Points: hard cap on trail samples kept per fingertip. */
+export let HAND_TRAIL_MAX_POINTS = 14
+
+/** CSS px: minimum movement before a new trail point is recorded. */
+export let HAND_TRAIL_MIN_STEP_CSS_PX = 1.5
 
 /** 0..1: black overlay over the natural-colour camera. 0.25 keeps a dim room warm. */
 export let CAMERA_DIM_ALPHA = 0.25
@@ -236,12 +251,6 @@ export let LANDING_STRING_VIBRATION_CSS_PX = 2
 
 /** Short sides: fingertip distance from a string that shows the hover glint. */
 export let HOVER_RADIUS = 18 / 720
-
-/** CSS px: radius of the hold-to-delete progress ring around the pinch point. */
-export let DELETE_PROGRESS_RADIUS_PX = 18
-
-/** CSS px: stroke width of the hold-to-delete progress ring. */
-export let DELETE_PROGRESS_WIDTH_PX = 1.5
 
 // ---- Ready harp, live hint, and hand status ----
 
@@ -635,8 +644,11 @@ for (const [key, get, set] of [
   ['STRETCH_PREVIEW_HYSTERESIS', () => STRETCH_PREVIEW_HYSTERESIS, (v: number) => { STRETCH_PREVIEW_HYSTERESIS = v }],
   ['STRETCH_RELEASE_HISTORY_MS', () => STRETCH_RELEASE_HISTORY_MS, (v: number) => { STRETCH_RELEASE_HISTORY_MS = v }],
   ['STRETCH_HISTORY_MAX_AGE_MS', () => STRETCH_HISTORY_MAX_AGE_MS, (v: number) => { STRETCH_HISTORY_MAX_AGE_MS = v }],
-  ['STRING_DELETE_HOLD_MS', () => STRING_DELETE_HOLD_MS, (v: number) => { STRING_DELETE_HOLD_MS = v }],
-  ['STRING_DELETE_RADIUS', () => STRING_DELETE_RADIUS, (v: number) => { STRING_DELETE_RADIUS = v }],
+  ['STRING_GRAB_RADIUS_CSS_PX', () => STRING_GRAB_RADIUS_CSS_PX, (v: number) => { STRING_GRAB_RADIUS_CSS_PX = v }],
+  ['STRING_REMOVED_NOTICE_MS', () => STRING_REMOVED_NOTICE_MS, (v: number) => { STRING_REMOVED_NOTICE_MS = v }],
+  ['STRING_COUNT_FONT_CSS_PX', () => STRING_COUNT_FONT_CSS_PX, (v: number) => { STRING_COUNT_FONT_CSS_PX = v }],
+  ['STRING_COUNT_LABEL_MS', () => STRING_COUNT_LABEL_MS, (v: number) => { STRING_COUNT_LABEL_MS = v }],
+  ['STRING_COUNT_LABEL_FADE_MS', () => STRING_COUNT_LABEL_FADE_MS, (v: number) => { STRING_COUNT_LABEL_FADE_MS = v }],
   ['STRING_MAX_COUNT', () => STRING_MAX_COUNT, (v: number) => { STRING_MAX_COUNT = v }],
   ['CLEAR_UNDO_OFFER_MS', () => CLEAR_UNDO_OFFER_MS, (v: number) => { CLEAR_UNDO_OFFER_MS = v }],
   ['STRING_LIMIT_NOTICE_MS', () => STRING_LIMIT_NOTICE_MS, (v: number) => { STRING_LIMIT_NOTICE_MS = v }],
@@ -664,9 +676,11 @@ for (const [key, get, set] of [
   ['STRETCH_DASH_LENGTH_CSS_PX', () => STRETCH_DASH_LENGTH_CSS_PX, (v: number) => { STRETCH_DASH_LENGTH_CSS_PX = v }],
   ['STRETCH_DASH_GAP_CSS_PX', () => STRETCH_DASH_GAP_CSS_PX, (v: number) => { STRETCH_DASH_GAP_CSS_PX = v }],
   ['STRETCH_LABEL_OFFSET_CSS_PX', () => STRETCH_LABEL_OFFSET_CSS_PX, (v: number) => { STRETCH_LABEL_OFFSET_CSS_PX = v }],
-  ['HAND_LINE_WIDTH_CSS_PX', () => HAND_LINE_WIDTH_CSS_PX, (v: number) => { HAND_LINE_WIDTH_CSS_PX = v }],
-  ['HAND_LINE_OPACITY', () => HAND_LINE_OPACITY, (v: number) => { HAND_LINE_OPACITY = v }],
+  ['HAND_DOT_RADIUS_CSS_PX', () => HAND_DOT_RADIUS_CSS_PX, (v: number) => { HAND_DOT_RADIUS_CSS_PX = v }],
   ['HAND_INDEX_DOT_RADIUS_CSS_PX', () => HAND_INDEX_DOT_RADIUS_CSS_PX, (v: number) => { HAND_INDEX_DOT_RADIUS_CSS_PX = v }],
+  ['HAND_TRAIL_FADE_MS', () => HAND_TRAIL_FADE_MS, (v: number) => { HAND_TRAIL_FADE_MS = v }],
+  ['HAND_TRAIL_MAX_POINTS', () => HAND_TRAIL_MAX_POINTS, (v: number) => { HAND_TRAIL_MAX_POINTS = v }],
+  ['HAND_TRAIL_MIN_STEP_CSS_PX', () => HAND_TRAIL_MIN_STEP_CSS_PX, (v: number) => { HAND_TRAIL_MIN_STEP_CSS_PX = v }],
   ['CAMERA_DIM_ALPHA', () => CAMERA_DIM_ALPHA, (v: number) => { CAMERA_DIM_ALPHA = v }],
   ['STRING_COLOR_FLOOR_HZ', () => STRING_COLOR_FLOOR_HZ, (v: number) => { STRING_COLOR_FLOOR_HZ = v }],
   ['STRING_COLOR_CEIL_HZ', () => STRING_COLOR_CEIL_HZ, (v: number) => { STRING_COLOR_CEIL_HZ = v }],
@@ -680,8 +694,6 @@ for (const [key, get, set] of [
   ['LANDING_STRING_PLUCK_MS', () => LANDING_STRING_PLUCK_MS, (v: number) => { LANDING_STRING_PLUCK_MS = v }],
   ['LANDING_STRING_VIBRATION_CSS_PX', () => LANDING_STRING_VIBRATION_CSS_PX, (v: number) => { LANDING_STRING_VIBRATION_CSS_PX = v }],
   ['HOVER_RADIUS', () => HOVER_RADIUS, (v: number) => { HOVER_RADIUS = v }],
-  ['DELETE_PROGRESS_RADIUS_PX', () => DELETE_PROGRESS_RADIUS_PX, (v: number) => { DELETE_PROGRESS_RADIUS_PX = v }],
-  ['DELETE_PROGRESS_WIDTH_PX', () => DELETE_PROGRESS_WIDTH_PX, (v: number) => { DELETE_PROGRESS_WIDTH_PX = v }],
   ['HARP_STRING_COUNT', () => HARP_STRING_COUNT, (v: number) => { HARP_STRING_COUNT = v }],
   ['HARP_STRING_SPACING_SHORT_SIDES', () => HARP_STRING_SPACING_SHORT_SIDES, (v: number) => { HARP_STRING_SPACING_SHORT_SIDES = v }],
   ['HARP_SIDE_MARGIN_SHORT_SIDES', () => HARP_SIDE_MARGIN_SHORT_SIDES, (v: number) => { HARP_SIDE_MARGIN_SHORT_SIDES = v }],

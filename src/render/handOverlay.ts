@@ -1,29 +1,42 @@
 /**
- * Quiet hand overlay: thin white skeleton lines at 35% opacity and a solid
- * 8px white dot on the playing index fingertip. No coloured skeleton, no
- * trails, no glow, no pulsing rings.
+ * Fingertip overlay: a small glowing dot on each of the five fingertips with
+ * a thin trail lasting ~180 ms that fades and tapers. No skeleton lines.
+ * The index fingertip dot is slightly larger. Trails are visual only —
+ * plucking stays index-only unless PLUCK_ACTIVE_FINGERS is widened.
  */
 
-import { HandLandmarker } from '@mediapipe/tasks-vision'
-import type { TrackedHand } from '../tracking/handTracker'
 import { toCanvasPx } from '../coordinates'
 import {
+  HAND_DOT_RADIUS_CSS_PX,
   HAND_INDEX_DOT_RADIUS_CSS_PX,
-  HAND_LINE_OPACITY,
-  HAND_LINE_WIDTH_CSS_PX,
+  HAND_TRAIL_FADE_MS,
+  HAND_TRAIL_MAX_POINTS,
+  HAND_TRAIL_MIN_STEP_CSS_PX,
 } from '../config/feel'
+import type { SmoothHandTip } from './smoothHands'
 
-const CONNECTIONS = HandLandmarker.HAND_CONNECTIONS
-const WHITE = '#FFFFFF'
-const INDEX_TIP = 8
+const CORE_WHITE = '#F2F5FF'
+const TRAIL_COLOR = 'rgb(242, 245, 255)'
 
-interface PointLike {
-  readonly x: number
-  readonly y: number
+interface TrailPoint {
+  x: number
+  y: number
+  time: number
 }
 
+interface OverlayHand {
+  readonly id: number
+  readonly tips: ReadonlyArray<SmoothHandTip>
+}
+
+const INDEX_TIP = 8
+
 export class HandOverlay {
-  /** No-op: design system has no per-hand theme colours. */
+  private quality: 'high' | 'medium' | 'low' = 'high'
+  /** Per hand id -> per tip id -> recent positions (canvas px). */
+  private readonly trails = new Map<number, Map<number, TrailPoint[]>>()
+
+  /** No-op kept for older callers; colours are fixed in this design. */
   setThemeColors(
     _primary: string,
     _secondary: string,
@@ -32,64 +45,116 @@ export class HandOverlay {
     _cool: string,
   ): void {}
 
+  setQuality(quality: 'high' | 'medium' | 'low'): void {
+    this.quality = quality
+  }
+
   draw(
     ctx: CanvasRenderingContext2D,
-    hands: readonly TrackedHand[],
-    count: number,
-    _now: number,
+    hands: ReadonlyArray<OverlayHand>,
+    now: number,
     width: number,
     height: number,
-    pluckTips: ReadonlyArray<number> = [],
+    unit = 1,
   ): void {
-    const clientWidth = ctx.canvas?.clientWidth ?? 0
-    const unit = clientWidth > 0 ? width / clientWidth : 1
+    const liveIds = new Set<number>()
+    for (const hand of hands) {
+      liveIds.add(hand.id)
+      this.recordTrail(hand.id, hand.tips, width, height, now, unit)
+      this.drawHand(ctx, hand, now, width, height, unit)
+    }
+    // Drop trail state for hands that are gone.
+    for (const id of this.trails.keys()) {
+      if (!liveIds.has(id)) this.trails.delete(id)
+    }
+  }
+
+  private recordTrail(
+    handId: number,
+    tips: ReadonlyArray<SmoothHandTip>,
+    width: number,
+    height: number,
+    now: number,
+    unit: number,
+  ): void {
+    let byTip = this.trails.get(handId)
+    if (byTip === undefined) {
+      byTip = new Map()
+      this.trails.set(handId, byTip)
+    }
+    const minStep = HAND_TRAIL_MIN_STEP_CSS_PX * unit
+    for (const tip of tips) {
+      const p = toCanvasPx(tip, width, height)
+      let trail = byTip.get(tip.tip)
+      if (trail === undefined) {
+        trail = []
+        byTip.set(tip.tip, trail)
+      }
+      const last = trail[trail.length - 1]
+      if (last !== undefined) {
+        const dx = p.x - last.x
+        const dy = p.y - last.y
+        if (dx * dx + dy * dy < minStep * minStep && now - last.time < 24) continue
+      }
+      trail.push({ x: p.x, y: p.y, time: now })
+      const cutoff = now - HAND_TRAIL_FADE_MS
+      while (trail.length > 0 && trail[0]!.time < cutoff) trail.shift()
+      while (trail.length > HAND_TRAIL_MAX_POINTS) trail.shift()
+    }
+  }
+
+  private drawHand(
+    ctx: CanvasRenderingContext2D,
+    hand: OverlayHand,
+    now: number,
+    width: number,
+    height: number,
+    unit: number,
+  ): void {
+    const byTip = this.trails.get(hand.id)
+    const drawTrails = this.quality !== 'low'
 
     ctx.save()
     ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
 
-    for (let handIndex = 0; handIndex < count; handIndex += 1) {
-      const hand = hands[handIndex]
-      if (hand === undefined) continue
-      const points = hand.mappedLandmarks.map((p) => toCanvasPx(p, width, height))
+    for (const tip of hand.tips) {
+      const p = toCanvasPx(tip, width, height)
+      const isIndex = tip.tip === INDEX_TIP
+      const radius = (isIndex ? HAND_INDEX_DOT_RADIUS_CSS_PX : HAND_DOT_RADIUS_CSS_PX) * unit
 
-      // Thin white skeleton lines at 35%.
-      ctx.strokeStyle = WHITE
-      ctx.globalAlpha = HAND_LINE_OPACITY
-      ctx.lineWidth = HAND_LINE_WIDTH_CSS_PX * unit
+      if (drawTrails && byTip !== undefined) {
+        const trail = byTip.get(tip.tip)
+        if (trail !== undefined && trail.length > 1) {
+          // Thin tapering trail: per-segment alpha fades with age and position.
+          ctx.strokeStyle = TRAIL_COLOR
+          ctx.lineWidth = Math.max(0.6, radius * 0.45)
+          for (let i = 1; i < trail.length; i += 1) {
+            const a = trail[i - 1]!
+            const b = trail[i]!
+            const age = now - b.time
+            const lifeT = Math.max(0, Math.min(1, 1 - age / HAND_TRAIL_FADE_MS))
+            const taper = trail.length > 1 ? i / trail.length : 1
+            ctx.globalAlpha = 0.38 * lifeT * taper
+            ctx.beginPath()
+            ctx.moveTo(a.x, a.y)
+            ctx.lineTo(b.x, b.y)
+            ctx.stroke()
+          }
+        }
+      }
+
+      // Glowing dot: soft halo plus almost-white core.
+      ctx.globalAlpha = 0.3
+      ctx.fillStyle = CORE_WHITE
       ctx.beginPath()
-      for (let edgeIndex = 0; edgeIndex < CONNECTIONS.length; edgeIndex += 1) {
-        const edge = CONNECTIONS[edgeIndex]!
-        const start = points[edge.start]
-        const end = points[edge.end]
-        if (start === undefined || end === undefined) continue
-        ctx.moveTo(start.x, start.y)
-        ctx.lineTo(end.x, end.y)
-      }
-      ctx.stroke()
-
-      // Playing index fingertip: solid 8px white dot (4px radius).
-      const indexTip = points[INDEX_TIP]
-      if (indexTip !== undefined && pluckTips.includes(INDEX_TIP) && !hand.pinch.isPinching) {
-        ctx.globalAlpha = 1
-        ctx.fillStyle = WHITE
-        ctx.beginPath()
-        ctx.arc(indexTip.x, indexTip.y, HAND_INDEX_DOT_RADIUS_CSS_PX * unit, 0, Math.PI * 2)
-        ctx.fill()
-      }
+      ctx.arc(p.x, p.y, radius * 2.1, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.globalAlpha = 0.95
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, radius, 0, Math.PI * 2)
+      ctx.fill()
     }
 
     ctx.restore()
   }
-
-  /** No bloom pass in this design; kept so callers stay simple. */
-  drawBright(
-    _ctx: CanvasRenderingContext2D,
-    _hands: readonly TrackedHand[],
-    _count: number,
-    _now: number,
-    _width: number,
-    _height: number,
-    _pluckTips: ReadonlyArray<number> = [],
-  ): void {}
 }

@@ -21,14 +21,12 @@ import {
   STRETCH_PINCH_RELAXED_OFF_RATIO,
   STRETCH_HISTORY_MAX_AGE_MS,
   STRETCH_RELEASE_HISTORY_MS,
-  STRING_DELETE_HOLD_MS,
-  STRING_DELETE_RADIUS,
+  STRING_GRAB_RADIUS_CSS_PX,
 } from '../config/feel'
 import { aspectRatio } from '../coordinates'
 import {
   closestPointOnString,
   findStringCrossing,
-  nearestStringToPoint,
   perpendicularSpeed,
   pluckDynamics,
   type PluckPoint,
@@ -67,6 +65,25 @@ function handPoint(hand: FrameHand): { x: number; y: number } | undefined {
   return hand.pinchPoint ?? hand.indexTip
 }
 
+/** Closest point on segment (a,b) to (px,py), all in the same pixel space. */
+function closestPointOnSegmentPx(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): { t: number; x: number; y: number; dist: number } {
+  const dx = bx - ax
+  const dy = by - ay
+  const lenSq = dx * dx + dy * dy
+  const rawT = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0
+  const t = Math.max(0, Math.min(1, rawT))
+  const x = ax + t * dx
+  const y = ay + t * dy
+  return { t, x, y, dist: Math.hypot(px - x, py - y) }
+}
+
 export interface StretchPreview {
   /** True when the current span is shorter than the minimum allowed string. */
   readonly tooShort: boolean
@@ -92,15 +109,32 @@ export interface PreviewNoteEvent {
   readonly pan: number
 }
 
-export interface DeleteProgress {
+/** Live view of the string currently grabbed for adjusting (render highlight). */
+export interface GrabView {
+  readonly stringId: string
+  /** 'end' drags one endpoint (retune); 'move' translates the whole string. */
+  readonly mode: 'end' | 'move'
+  /** Current pinch point in normalized canvas coordinates. */
+  readonly point: { readonly x: number; readonly y: number }
+}
+
+interface GrabState {
   readonly stringId: string
   readonly handId: number
-  /** Progress 0..1 toward the hold time. */
-  readonly progress: number
-  readonly startedAt: number
-  readonly durationMs: number
-  /** Closest point on the string in normalized canvas coordinates. */
-  readonly point: PluckPoint
+  readonly mode: 'end' | 'move'
+  /** For 'end' grabs: 0 moves p1, 1 moves p2. */
+  readonly end: 0 | 1
+  /** Pinch point where the grab started (normalized coords). */
+  readonly startPinch: { x: number; y: number }
+  /** String geometry where the grab started (normalized coords). */
+  readonly startP1: { x: number; y: number }
+  readonly startP2: { x: number; y: number }
+  /** Hysteresis state for the live retune note. */
+  noteIndex: number | null
+  /** Last applied pinch point (normalized coords), for the render highlight. */
+  lastPoint: { x: number; y: number }
+  /** First frame the grabbed hand was missing; release after HAND_DISAPPEAR_MS. */
+  missingSince: number | null
 }
 
 export interface StringCreationEngineOptions {
@@ -108,6 +142,8 @@ export interface StringCreationEngineOptions {
   onStringCreated?: (string: StringRecord) => void
   /** Called when a string is deleted. */
   onStringDeleted?: (id: string) => void
+  /** Called when a grabbed string is dragged off the side of the screen. */
+  onStringRemoved?: (string: StringRecord) => void
   /** Called when all strings are cleared. */
   onCleared?: () => void
   /** Called when a new string evicts the oldest one at the string limit. */
@@ -157,12 +193,6 @@ interface PendingPluck {
   order: number
 }
 
-interface DeleteHold {
-  stringId: string
-  startedAt: number
-  point: PluckPoint
-}
-
 /** Engine that manages string creation, preview, deletion, and pluck detection. */
 export class StringCreationEngine {
   private state: StringCreationState = 'IDLE'
@@ -184,9 +214,12 @@ export class StringCreationEngine {
   private previewNoteIndex: number | null = null
   /** Per-hand endpoint history while stretching, sampled on release. */
   private stretchHistory = new Map<number, TimedPoint[]>()
-  /** Per-hand pinch-hold candidate for deleting one string. */
-  private deleteHolds = new Map<number, DeleteHold>()
-  private deleteProgressState: DeleteProgress | null = null
+  /** String currently grabbed by a single-hand pinch for adjusting. */
+  private activeGrab: GrabState | null = null
+  /** Strings removed by the last drag-off-screen delete, restorable via undoRemovedString(). */
+  private lastRemoved: StringRecord | null = null
+  /** Device pixels per CSS pixel; converts grab radii into canvas pixels. */
+  private displayScale = 1
   /** Strings removed by the last clearStrings(), restorable via undoClear(). */
   private clearedSnapshot: ReadonlyArray<StringRecord> | null = null
   /** Last measured top/bottom/side clearances used to lay out the ready harp. */
@@ -209,13 +242,13 @@ export class StringCreationEngine {
     this.store.setListeners(
       (id) => {
         this.forgetStringFingerStates(id)
-        this.forgetDeleteHoldsForString(id)
+        if (this.activeGrab?.stringId === id) this.activeGrab = null
         this.options.onStringDeleted?.(id)
       },
       () => {
         this.fingerStringStates.clear()
-        this.deleteHolds.clear()
-        this.deleteProgressState = null
+        this.activeGrab = null
+        this.lastRemoved = null
         this.options.onCleared?.()
       },
       () => {
@@ -355,9 +388,56 @@ export class StringCreationEngine {
     return this.activePreview
   }
 
-  /** Current pinch-hold delete progress, or null when no hold is active. */
-  get deleteProgress(): DeleteProgress | null {
-    return this.deleteProgressState
+  /** Live view of the grabbed string for the render highlight, or null. */
+  get grabView(): GrabView | null {
+    const grab = this.activeGrab
+    if (grab === null) return null
+    return {
+      stringId: grab.stringId,
+      mode: grab.mode,
+      point: { x: grab.lastPoint.x, y: grab.lastPoint.y },
+    }
+  }
+
+  /** Device pixels per CSS pixel; set from the canvas size on resize. */
+  setDisplayScale(scale: number): void {
+    this.displayScale = Number.isFinite(scale) && scale > 0 ? scale : 1
+  }
+
+  /**
+   * Per-frame geometry update with interpolated hand positions. Detection-rate
+   * `update()` owns the state machine; this only moves the visuals: stretch
+   * endpoints follow the two pinch points and a grabbed string follows its
+   * hand, both every screen frame. Missing hands simply hold the last point.
+   */
+  updateFrameGeometry(
+    hands: Array<FrameHand>,
+  ): void {
+    if (this.state === 'STRETCHING') {
+      let hand0Id: number | undefined
+      let hand1Id: number | undefined
+      for (const [id, slot] of this.handSlots) {
+        if (slot === 0) hand0Id = id
+        else if (slot === 1) hand1Id = id
+      }
+      const p0 = hand0Id === undefined ? undefined : this.getHandPinchPoint(hand0Id, hands)
+      const p1 = hand1Id === undefined ? undefined : this.getHandPinchPoint(hand1Id, hands)
+      if (p0 && p1) this.updateStretchState(p0, p1)
+    }
+
+    const grab = this.activeGrab
+    if (grab !== null) {
+      const point = this.getHandPinchPoint(grab.handId, hands)
+      if (point !== undefined) this.applyGrabPoint(point)
+    }
+  }
+
+  /** Restore the string removed by the most recent drag-off-screen delete. */
+  undoRemovedString(): number {
+    const removed = this.lastRemoved
+    this.lastRemoved = null
+    if (removed === null) return 0
+    return this.store.restoreStrings([removed])
   }
 
   /** Undo the most recently created string. */
@@ -415,30 +495,28 @@ export class StringCreationEngine {
 
     switch (this.state) {
       case 'IDLE': {
+        // A single-hand pinch near a string grabs it for adjusting; this must
+        // never start a new string, and it blocks stretch creation meanwhile.
+        if (this.updateGrab(hands, now)) break
         if (hands.length >= 2 && nonPinchingHandIds.length >= 2) {
           this.handSlots.clear()
           this.handDisappearTimers.clear()
           this.fingerPrevPositions.clear()
           this.fingerStringStates.clear()
           this.resetStretchTracking()
-          this.resetDeleteHolds()
           this.state = 'ARMED'
         } else if (pinchingHandIds.length >= 2) {
           // Two hands already gripping must still create a string — waiting
           // for an open-hand ARMED frame first would deadlock creation.
           this.beginStretch(hands, now)
-        } else {
-          // A single pinch-hold deletes one string in any non-stretch state.
-          this.updateDeleteHolds(hands, now)
         }
         break
       }
 
       case 'ARMED': {
+        if (this.updateGrab(hands, now)) break
         if (pinchingHandIds.length >= 2) {
           this.beginStretch(hands, now)
-        } else {
-          this.updateDeleteHolds(hands, now)
         }
         break
       }
@@ -497,15 +575,13 @@ export class StringCreationEngine {
       }
 
       case 'FROZEN': {
+        if (this.updateGrab(hands, now)) break
         if (nonPinchingHandIds.length >= 2) {
           this.sawBothHandsReleased = true
         }
         const ready = this.sawBothHandsReleased || now - this.frozenAt > REPINCH_GRACE_MS
         if (pinchingHandIds.length >= 2 && ready) {
-          this.resetDeleteHolds()
           this.beginStretch(hands, now)
-        } else {
-          this.updateDeleteHolds(hands, now)
         }
         break
       }
@@ -534,21 +610,6 @@ export class StringCreationEngine {
     this.activePreview = null
     this.cachedStretch = null
     this.pinchReleaseStartedAt = null
-  }
-
-  /** Reset pinch-hold deletion state. */
-  private resetDeleteHolds(): void {
-    this.deleteHolds.clear()
-    this.deleteProgressState = null
-  }
-
-  private forgetDeleteHoldsForString(stringId: string): void {
-    for (const [handId, hold] of this.deleteHolds) {
-      if (hold.stringId === stringId) this.deleteHolds.delete(handId)
-    }
-    if (this.deleteProgressState?.stringId === stringId) {
-      this.deleteProgressState = null
-    }
   }
 
   private recordStretchSample(
@@ -630,7 +691,6 @@ export class StringCreationEngine {
     this.handSlots.clear()
     this.handDisappearTimers.clear()
     this.resetStretchTracking()
-    this.resetDeleteHolds()
     this.fingerPrevPositions.clear()
     this.fingerStringStates.clear()
 
@@ -706,7 +766,6 @@ export class StringCreationEngine {
     this.fingerPrevPositions.clear()
     this.fingerStringStates.clear()
     this.resetStretchTracking()
-    this.resetDeleteHolds()
     this.state = 'STRETCHING'
 
     const p0 = this.getHandPinchPoint(sorted[0]!, hands)
@@ -718,66 +777,190 @@ export class StringCreationEngine {
     }
   }
 
-  /** Update pinch-hold progress and delete a string held for the hold time. */
-  private updateDeleteHolds(hands: Array<FrameHand>, now: number): void {
-    const strings = this.store.allStrings
-    const seenHandIds = new Set<number>()
-    let best: DeleteProgress | null = null
+  // ---- Single-hand string adjusting (grab end / move / drag off to delete) ----
+
+  /**
+   * Manage the grabbed string at detection rate. Returns true while a grab is
+   * engaged so callers can skip string-creation transitions. Motion itself is
+   * applied through applyGrabPoint, which is idempotent for a given pinch
+   * point, so the per-frame interpolated path can call it safely too.
+   */
+  private updateGrab(hands: Array<FrameHand>, now: number): boolean {
+    const grab = this.activeGrab
+    if (grab !== null) {
+      const hand = hands.find(function (h) { return h.id === grab!.handId })
+      if (hand === undefined) {
+        // Short tracking loss holds the string exactly where it was; after
+        // the disappearance grace the grab is treated as a release.
+        grab.missingSince ??= now
+        if (now - grab.missingSince >= HAND_DISAPPEAR_MS) this.activeGrab = null
+        return true
+      }
+      grab.missingSince = null
+      if (!hand.pinch) {
+        // Release: the string stays exactly where the last frame put it.
+        this.activeGrab = null
+        return false
+      }
+      const point = handPoint(hand)
+      if (point !== undefined) this.applyGrabPoint(point)
+      return true
+    }
+
+    if (this.state === 'STRETCHING') return false
+
+    // A grab is a single-hand gesture; two pinching hands mean "make a string".
+    let pinching = 0
+    for (const hand of hands) if (hand.pinch) pinching++
+    if (pinching !== 1) return false
 
     for (const hand of hands) {
       if (!hand.pinch) continue
-      const pinchPoint = handPoint(hand)
-      if (!pinchPoint) continue
-      const hit = nearestStringToPoint(strings, pinchPoint, STRING_DELETE_RADIUS, this.aspect)
-      const existing = this.deleteHolds.get(hand.id)
-
-      if (hit === null) {
-        this.deleteHolds.delete(hand.id)
-        continue
-      }
-
-      if (existing !== undefined && existing.stringId === hit.string.id) {
-        const elapsed = now - existing.startedAt
-        if (elapsed >= STRING_DELETE_HOLD_MS) {
-          this.store.removeString(hit.string.id)
-          this.forgetDeleteHoldsForString(hit.string.id)
-          continue
-        }
-        existing.point = { x: hit.point.x, y: hit.point.y }
-        seenHandIds.add(hand.id)
-        const progress = Math.max(0, Math.min(1, elapsed / STRING_DELETE_HOLD_MS))
-        const candidate: DeleteProgress = {
-          stringId: hit.string.id,
-          handId: hand.id,
-          progress,
-          startedAt: existing.startedAt,
-          durationMs: STRING_DELETE_HOLD_MS,
-          point: { x: hit.point.x, y: hit.point.y },
-        }
-        if (best === null || candidate.progress > best.progress) best = candidate
-      } else {
-        this.deleteHolds.set(hand.id, {
-          stringId: hit.string.id,
-          startedAt: now,
-          point: { x: hit.point.x, y: hit.point.y },
-        })
-        seenHandIds.add(hand.id)
-        const candidate: DeleteProgress = {
-          stringId: hit.string.id,
-          handId: hand.id,
-          progress: 0,
-          startedAt: now,
-          durationMs: STRING_DELETE_HOLD_MS,
-          point: { x: hit.point.x, y: hit.point.y },
-        }
-        if (best === null || candidate.progress > best.progress) best = candidate
+      const point = handPoint(hand)
+      if (point === undefined) continue
+      const target = this.findGrabTarget(point)
+      if (target !== null) {
+        this.startGrab(target, hand.id, point)
+        return true
       }
     }
+    return false
+  }
 
-    for (const handId of this.deleteHolds.keys()) {
-      if (!seenHandIds.has(handId)) this.deleteHolds.delete(handId)
+  /** Closest string grab target for a pinch point, or null when out of range. */
+  private findGrabTarget(point: { x: number; y: number }): {
+    string: StringRecord
+    mode: 'end' | 'move'
+    end: 0 | 1
+    score: number
+  } | null {
+    const width = Math.max(1, this.options.canvasWidth)
+    const height = Math.max(1, this.options.canvasHeight)
+    const px = point.x * width
+    const py = point.y * height
+    const radiusPx = STRING_GRAB_RADIUS_CSS_PX * this.displayScale
+    let best: { string: StringRecord; mode: 'end' | 'move'; end: 0 | 1; score: number } | null = null
+
+    for (const string of this.store.allStrings) {
+      const ax = string.p1.x * width
+      const ay = string.p1.y * height
+      const bx = string.p2.x * width
+      const by = string.p2.y * height
+      const closest = closestPointOnSegmentPx(px, py, ax, ay, bx, by)
+      const distEnd1 = Math.hypot(px - ax, py - ay)
+      const distEnd2 = Math.hypot(px - bx, py - by)
+      const endDist = Math.min(distEnd1, distEnd2)
+
+      let mode: 'end' | 'move' | null = null
+      let end: 0 | 1 = 0
+      let score = Infinity
+      if (endDist <= radiusPx) {
+        mode = 'end'
+        end = distEnd1 <= distEnd2 ? 0 : 1
+        score = endDist
+      } else if (closest.dist <= radiusPx) {
+        mode = 'move'
+        score = closest.dist
+      }
+      if (mode === null) continue
+      if (best === null || score < best.score) {
+        best = { string, mode, end, score }
+      }
     }
-    this.deleteProgressState = best
+    return best
+  }
+
+  private startGrab(
+    target: { string: StringRecord; mode: 'end' | 'move'; end: 0 | 1 },
+    handId: number,
+    point: { x: number; y: number },
+  ): void {
+    this.activeGrab = {
+      stringId: target.string.id,
+      handId,
+      mode: target.mode,
+      end: target.end,
+      startPinch: { x: point.x, y: point.y },
+      startP1: { x: target.string.p1.x, y: target.string.p1.y },
+      startP2: { x: target.string.p2.x, y: target.string.p2.y },
+      noteIndex: target.string.noteIndex,
+      lastPoint: { x: point.x, y: point.y },
+      missingSince: null,
+    }
+    this.applyGrabPoint(point)
+  }
+
+  /** Move the grabbed string to follow the pinch point (idempotent). */
+  private applyGrabPoint(
+    point: { x: number; y: number },
+  ): void {
+    const grab = this.activeGrab
+    if (grab === null) return
+    const record = this.store.allStrings.find(function (s) { return s.id === grab!.stringId })
+    if (record === undefined) {
+      this.activeGrab = null
+      return
+    }
+    grab.lastPoint = { x: point.x, y: point.y }
+
+    if (grab.mode === 'end') {
+      // Keep the pinch-to-end offset so the end does not jump on grab.
+      const grabbedStart = grab.end === 0 ? grab.startP1 : grab.startP2
+      const grabbed = {
+        x: grabbedStart.x + (point.x - grab.startPinch.x),
+        y: grabbedStart.y + (point.y - grab.startPinch.y),
+      }
+      const p1 = grab.end === 0 ? grabbed : grab.startP1
+      const p2 = grab.end === 1 ? grabbed : grab.startP2
+      this.store.setGeometry(grab.stringId, p1, p2)
+      this.retargetGrabNote(grab, p1, p2, point)
+      return
+    }
+
+    // 'move': rigid translation; the note cannot change.
+    const dx = point.x - grab.startPinch.x
+    const dy = point.y - grab.startPinch.y
+    const p1 = { x: grab.startP1.x + dx, y: grab.startP1.y + dy }
+    const p2 = { x: grab.startP2.x + dx, y: grab.startP2.y + dy }
+    this.store.setGeometry(grab.stringId, p1, p2)
+
+    // Dragged off the side of the screen -> remove with an undo offer.
+    const midX = (p1.x + p2.x) / 2
+    if (midX < 0 || midX > 1) {
+      const removed: StringRecord = { ...record, p1, p2 }
+      this.store.removeString(grab.stringId)
+      this.activeGrab = null
+      this.lastRemoved = removed
+      this.options.onStringRemoved?.(removed)
+    }
+  }
+
+  /** Live retune while an end is dragged: hysteresis keeps the note stable. */
+  private retargetGrabNote(
+    grab: GrabState,
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+    point: { x: number; y: number },
+  ): void {
+    const lengthShortSides = stringLengthShortSides(p1, p2, this.aspect)
+    if (!isStringLongEnough(lengthShortSides) || this.notes.length === 0) return
+    const rawPosition = notePositionForLength(lengthShortSides, this.notes.length)
+    const nextIndex = nextNoteIndexWithHysteresis(
+      rawPosition,
+      this.notes.length,
+      grab.noteIndex,
+    )
+    if (nextIndex === grab.noteIndex) return
+    grab.noteIndex = nextIndex
+    const note = this.notes[nextIndex]!
+    this.store.setNote(grab.stringId, nextIndex, note.freq, note.name, note.degreeIndex, note.degreeCount)
+    this.options.onPreviewNote?.({
+      noteIndex: nextIndex,
+      noteName: note.name,
+      frequency: note.freq,
+      lengthShortSides,
+      pan: Math.max(-1, Math.min(1, point.x * 2 - 1)),
+    })
   }
 
   /** Get the pinch point for a given hand ID, or undefined if not found. */

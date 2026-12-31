@@ -90,6 +90,28 @@ export class StringStore {
     return true
   }
 
+  /** Update the note fields of an existing string (live retune while adjusting). */
+  setNote(
+    id: string,
+    noteIndex: number,
+    frequency: number,
+    noteName: string,
+    degreeIndex: number,
+    degreeCount: number,
+  ): boolean {
+    const record = this.strings.get(id)
+    if (!record) return false
+    this.strings.set(id, {
+      ...record,
+      noteIndex,
+      frequency,
+      noteName,
+      degreeIndex,
+      degreeCount,
+    })
+    return true
+  }
+
   /** Retune every existing string to the nearest note in the new scale. */
   retuneStrings(notes: ReadonlyArray<NoteInfo>): number {
     if (notes.length === 0) return 0

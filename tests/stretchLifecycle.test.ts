@@ -10,7 +10,6 @@ import {
 } from '../src/gestures/stretch'
 import {
   STRETCH_PREVIEW_HYSTERESIS,
-  STRING_DELETE_HOLD_MS,
   STRING_LENGTH_MAX_SHORT_SIDES,
   STRING_LENGTH_MIN_SHORT_SIDES,
 } from '../src/config/feel'
@@ -36,18 +35,21 @@ interface EngineHarness {
   engine: StringCreationEngine
   created: StringRecord[]
   deleted: string[]
+  removed: string[]
   previews: Preview[]
 }
 
 function makeEngine(width = TEST_W, height = TEST_H): EngineHarness {
   const created: StringRecord[] = []
   const deleted: string[] = []
+  const removed: string[] = []
   const previews: Preview[] = []
   const engine = new StringCreationEngine({
     canvasWidth: width,
     canvasHeight: height,
     onStringCreated: (record) => created.push(record),
     onStringDeleted: (id) => deleted.push(id),
+    onStringRemoved: (record) => removed.push(record.id),
     onPreviewNote: (event) => previews.push({
       noteIndex: event.noteIndex,
       noteName: event.noteName,
@@ -56,7 +58,7 @@ function makeEngine(width = TEST_W, height = TEST_H): EngineHarness {
       pan: event.pan,
     }),
   })
-  return { engine, created, deleted, previews }
+  return { engine, created, deleted, removed, previews }
 }
 
 /** Raw note-position (0 low .. 15 high for 16 notes) -> horizontal pixel span. */
@@ -192,7 +194,6 @@ describe('commit, release history, and rejection', () => {
     engine.update([hand(0, false, 100, 400), hand(1, false, 160, 400)], [], 1200)
     expect(engine.stringCount).toBe(0)
     expect(created).toHaveLength(0)
-    expect(engine.deleteProgress).toBeNull()
 
     // Next valid stretch works normally.
     engine.update([hand(0, false, 100, 400), hand(1, false, 500, 400)], [], 1600)
@@ -247,7 +248,7 @@ describe('commit, release history, and rejection', () => {
   })
 })
 
-describe('pinch-hold delete with progress', () => {
+describe('grab, adjust and drag-off delete', () => {
   function makeString(engine: StringCreationEngine): void {
     engine.update([hand(0, false, 200, 300), hand(1, false, 800, 300)], [], 1000)
     engine.update([hand(0, true, 200, 300), hand(1, true, 800, 300)], [], 1000)
@@ -257,51 +258,75 @@ describe('pinch-hold delete with progress', () => {
     expect(engine.stringCount).toBe(1)
   }
 
-  it('tracks visible progress and deletes after 600 ms of one-hand pinch hold', () => {
-    const { engine, deleted } = makeEngine()
+  it('pinching near an end grabs it and retunes live', () => {
+    const { engine } = makeEngine()
     makeString(engine)
-    const stringId = engine.allStrings[0]!.id
+    const before = engine.allStrings[0]!.noteIndex
 
-    engine.update([hand(2, true, 500, 300)], [], 1000)
-    expect(engine.deleteProgress?.stringId).toBe(stringId)
-    expect(engine.deleteProgress?.progress).toBeCloseTo(0, 6)
-
-    engine.update([hand(2, true, 500, 300)], [], 1300)
-    expect(engine.deleteProgress?.progress).toBeCloseTo(0.5, 6)
+    // Pinch 10 px from p1 (200,300) -> end grab, not a new string.
+    engine.update([hand(2, true, 210, 300)], [], 1300)
+    expect(engine.grabView?.mode).toBe('end')
+    expect(engine.grabView?.stringId).toBe(engine.allStrings[0]!.id)
     expect(engine.stringCount).toBe(1)
 
-    engine.update([hand(2, true, 500, 300)], [], 1000 + STRING_DELETE_HOLD_MS - 1)
+    // Drag p1 toward p2: the end keeps its 10 px pinch offset, so p1 lands
+    // at 690 px (200 + (700 - 210)); length shrinks -> note index rises.
+    engine.update([hand(2, true, 700, 300)], [], 1400)
+    expect(engine.allStrings[0]!.p1.x).toBeCloseTo(690 / TEST_W, 4)
+    expect(engine.allStrings[0]!.noteIndex).toBeGreaterThan(before)
     expect(engine.stringCount).toBe(1)
-    expect(engine.deleteProgress?.progress).toBeCloseTo(599 / 600, 4)
 
-    engine.update([hand(2, true, 500, 300)], [], 1000 + STRING_DELETE_HOLD_MS)
-    expect(engine.stringCount).toBe(0)
-    expect(deleted).toEqual([stringId])
-    expect(engine.deleteProgress).toBeNull()
+    engine.update([hand(2, false, 700, 300)], [], 1500)
+    expect(engine.grabView).toBeNull()
   })
 
-  it('resets progress when the pinch leaves the string or releases', () => {
+  it('pinching near the middle moves the whole string', () => {
     const { engine } = makeEngine()
     makeString(engine)
 
-    engine.update([hand(2, true, 500, 300)], [], 1000)
-    engine.update([hand(2, true, 500, 300)], [], 1300)
-    expect(engine.deleteProgress?.progress).toBeCloseTo(0.5, 6)
+    // Pinch 20 px below the midpoint -> move grab.
+    engine.update([hand(2, true, 500, 320)], [], 1300)
+    expect(engine.grabView?.mode).toBe('move')
 
-    // Move pinch off the string -> progress cancels.
-    engine.update([hand(2, true, 500, 120)], [], 1350)
-    expect(engine.deleteProgress).toBeNull()
+    engine.update([hand(2, true, 600, 320)], [], 1400)
+    const s = engine.allStrings[0]!
+    expect(s.p1.x).toBeCloseTo((200 + 100) / TEST_W, 4)
+    expect(s.p2.x).toBeCloseTo((800 + 100) / TEST_W, 4)
+    expect(s.p1.y).toBeCloseTo(300 / TEST_H, 4)
+    expect(s.p2.y).toBeCloseTo(300 / TEST_H, 4)
+  })
 
-    // Return to the string -> hold starts from zero again.
-    engine.update([hand(2, true, 500, 300)], [], 1400)
-    expect(engine.deleteProgress?.progress).toBeCloseTo(0, 6)
-    engine.update([hand(2, true, 500, 300)], [], 1700)
-    expect(engine.stringCount).toBe(1)
-    expect(engine.deleteProgress?.progress).toBeCloseTo(0.5, 6)
+  it('removes a grabbed string dragged off the left edge', () => {
+    const { engine, removed } = makeEngine()
+    makeString(engine)
+    const stringId = engine.allStrings[0]!.id
 
-    // Release pinch -> progress cancels.
-    engine.update([hand(2, false, 500, 300)], [], 1750)
-    expect(engine.deleteProgress).toBeNull()
-    expect(engine.stringCount).toBe(1)
+    engine.update([hand(2, true, 500, 320)], [], 1300)
+    expect(engine.grabView?.mode).toBe('move')
+
+    // Drag the midpoint far off the left edge -> removed.
+    engine.update([hand(2, true, -300, 320)], [], 1400)
+    expect(engine.stringCount).toBe(0)
+    expect(removed).toEqual([stringId])
+    expect(engine.grabView).toBeNull()
+  })
+
+  it('does not flicker the note at a boundary while dragging an end', () => {
+    const { engine } = makeEngine()
+    makeString(engine)
+
+    engine.update([hand(2, true, 210, 300)], [], 1300)
+    // Sweep p1 slowly across a note boundary region; note must be monotonic-ish,
+    // never flip back and forth within the hysteresis window.
+    const notes: number[] = []
+    for (let i = 0; i < 20; i++) {
+      const x = 210 + i * 8
+      engine.update([hand(2, true, x, 300)], [], 1300 + i * 16)
+      notes.push(engine.allStrings[0]!.noteIndex)
+    }
+    // Strictly non-decreasing while length shrinks.
+    for (let i = 1; i < notes.length; i++) {
+      expect(notes[i]!).toBeGreaterThanOrEqual(notes[i - 1]!)
+    }
   })
 })

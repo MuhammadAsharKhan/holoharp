@@ -45,6 +45,7 @@ import {
   SETTINGS_PINCH_OFF_GAP,
   STRING_LIMIT_NOTICE_MS,
   STRING_MAX_COUNT,
+  STRING_REMOVED_NOTICE_MS,
 } from './config/feel'
 import { FeelPanel } from './ui/feelPanel'
 import './styles/theme.css'
@@ -71,6 +72,10 @@ const APP_HTML = `
 
 <div id="live-hint" class="instrument-hint" role="status" aria-live="polite" hidden></div>
 <div id="app-notice" class="instrument-notice" role="status" aria-live="polite" hidden></div>
+<div id="string-notice" class="string-notice" role="status" hidden>
+  <span class="string-notice-text">String removed</span>
+  <button id="string-notice-undo" type="button" class="btn-text string-notice-undo">Undo</button>
+</div>
 
 <div id="camera-denied" class="camera-denied" hidden>
   <button id="denied-home-btn" type="button" class="btn-text denied-home">Home</button>
@@ -91,7 +96,8 @@ const APP_HTML = `
       <p>Pinch thumb and index on both hands and pull apart to make a string.</p>
       <p>Let go to keep it in place.</p>
       <p>Sweep a finger across a string to hear it.</p>
-      <p>Pinch and hold on a string to delete it.</p>
+      <p>Pinch near a string end to retune it, near the middle to move it.</p>
+      <p>Drag a grabbed string off the side of the screen to remove it.</p>
     </div>
     <div class="howto-actions">
       <button id="help-close-btn" type="button" class="btn btn-secondary">Close</button>
@@ -190,6 +196,7 @@ let lastFocusBeforePanel: HTMLElement | null = null
 let clearUndoActive = false
 let clearUndoTimer: number | undefined
 let appNoticeTimer: number | undefined
+let stringNoticeTimer: number | undefined
 
 // Settings values (kept across the session and applied when audio/tracker start).
 let reverbValue = AUDIO_REVERB_SEND
@@ -304,6 +311,31 @@ function hideAppNotice(): void {
     window.clearTimeout(appNoticeTimer)
     appNoticeTimer = undefined
   }
+}
+
+// ---- "String removed" notice with Undo ----
+
+function hideStringNotice(): void {
+  const el = document.getElementById('string-notice')
+  if (el) el.hidden = true
+  if (stringNoticeTimer !== undefined) {
+    window.clearTimeout(stringNoticeTimer)
+    stringNoticeTimer = undefined
+  }
+}
+
+function showStringRemovedNotice(): void {
+  const el = document.getElementById('string-notice')
+  if (!el) return
+  el.hidden = false
+  if (stringNoticeTimer !== undefined) window.clearTimeout(stringNoticeTimer)
+  stringNoticeTimer = window.setTimeout(hideStringNotice, STRING_REMOVED_NOTICE_MS)
+}
+
+function undoRemovedString(): void {
+  const restored = engine?.undoRemovedString() ?? 0
+  hideStringNotice()
+  if (restored > 0) showAppNotice('String restored.')
 }
 
 // ---- Clear all / Undo clear ----
@@ -613,6 +645,7 @@ function wireInstrument(): void {
     toggleFullscreen()
     closeSettings()
   })
+  document.getElementById('string-notice-undo')?.addEventListener('click', undoRemovedString)
 }
 
 // ---- Resize / fullscreen ----
@@ -627,6 +660,7 @@ function applySize(): void {
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   engine?.setCanvasSize(canvas.width, canvas.height)
+  engine?.setDisplayScale(canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1)
   engine?.setHarpInsets(measureHarpInsets())
 }
 
@@ -1006,6 +1040,10 @@ export async function startApp(demo: boolean): Promise<void> {
     onStringDeleted: function (id) {
       renderer?.retireEffect(id)
     },
+    onStringRemoved: function (record) {
+      renderer?.retireEffect(record.id)
+      showStringRemovedNotice()
+    },
     onCleared: function () {
       renderer?.clearEffects()
     },
@@ -1171,6 +1209,7 @@ export async function stopApp(): Promise<void> {
   }
   clearUndoActive = false
   hideAppNotice()
+  hideStringNotice()
   settingsOpen = false
   helpOpen = false
   lastFocusBeforePanel = null

@@ -115,6 +115,43 @@ canvas#main-canvas {
   line-height: 1.5;
 }
 
+/* ---- "String removed" toast with Undo ---- */
+
+.string-notice {
+  position: absolute;
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--grey-line);
+  border-radius: var(--radius);
+  background: var(--black);
+  color: var(--white);
+  font-size: 13px;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+.string-notice[hidden] {
+  display: none;
+}
+
+.string-notice-text {
+  font-style: italic;
+}
+
+.string-notice-undo {
+  height: 32px;
+  padding: 0 var(--space-1);
+  color: var(--white);
+  font-size: 13px;
+  font-weight: 500;
+}
+
 /* ---- Camera denied / unavailable state ---- */
 
 .camera-denied {

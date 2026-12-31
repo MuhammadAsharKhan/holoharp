@@ -12,17 +12,14 @@
 import type { StringRecord } from '../state/stringStore'
 import { toCanvasPx } from '../coordinates'
 import {
-  DELETE_PROGRESS_RADIUS_PX,
-  DELETE_PROGRESS_WIDTH_PX,
   GRAB_RING_DIAMETER_PX,
   GRAB_RING_OPACITY,
   NOTE_LABEL_FONT_CSS_PX,
   NOTE_LABEL_MARGIN_CSS_PX,
-  NOTE_LABEL_OFFSET_CSS_PX,
   NOTE_LABEL_RISE_CSS_PX,
-  STRETCH_DASH_GAP_CSS_PX,
-  STRETCH_DASH_LENGTH_CSS_PX,
-  STRETCH_DASH_WIDTH_CSS_PX,
+  STRING_COUNT_FONT_CSS_PX,
+  STRING_COUNT_LABEL_FADE_MS,
+  STRING_COUNT_LABEL_MS,
   STRETCH_LABEL_OFFSET_CSS_PX,
   STRETCH_NOTE_FONT_CSS_PX,
   STRETCH_PINCH_RING_DIAMETER_PX,
@@ -47,7 +44,6 @@ import {
 const WHITE = '#FFFFFF'
 const CORE_WHITE = '#F2F5FF'
 const FONT_SERIF = 'Georgia, "Times New Roman", serif'
-const FONT_BODY = '"Instrument Sans", "Helvetica Neue", Arial, sans-serif'
 
 function hexToRgb(hex: string): [number, number, number] {
   const value = parseInt(hex.slice(1), 16)
@@ -100,13 +96,6 @@ interface GrabView {
   readonly stringId: string
   readonly mode: 'end' | 'move'
   readonly point: { readonly x: number; readonly y: number }
-}
-
-interface DeleteProgressView {
-  readonly point: { readonly x: number; readonly y: number }
-  readonly progress: number
-  readonly startedAt?: number
-  readonly durationMs?: number
 }
 
 interface PointLike {
@@ -481,46 +470,40 @@ export class StringRenderer {
     )
   }
 
-  drawDeleteProgress(
+  /**
+   * Small italic string count at the top-left. Fades in on change, holds for
+   * STRING_COUNT_LABEL_MS, then fades out.
+   */
+  drawStringCount(
     ctx: CanvasRenderingContext2D,
-    progress: DeleteProgressView | null,
+    count: number,
     now: number,
-    canvasWidth: number,
-    canvasHeight: number,
+    _canvasWidth: number,
+    _canvasHeight: number,
     unit = 1,
   ): void {
-    if (progress === null) return
-    const p = toCanvasPx(progress.point, canvasWidth, canvasHeight)
-    const duration = progress.durationMs ?? 0
-    const startedAt = progress.startedAt ?? 0
-    const fraction =
-      duration > 0
-        ? Math.max(0, Math.min(1, (now - startedAt) / duration))
-        : Math.max(0, Math.min(1, progress.progress))
-
-    ctx.save()
-    ctx.strokeStyle = WHITE
-    ctx.lineCap = 'round'
-    ctx.lineWidth = DELETE_PROGRESS_WIDTH_PX * unit
-    ctx.globalAlpha = 0.25
-    ctx.beginPath()
-    ctx.arc(p.x, p.y, DELETE_PROGRESS_RADIUS_PX * unit, 0, Math.PI * 2)
-    ctx.stroke()
-    if (fraction > 0) {
-      ctx.globalAlpha = 1
-      ctx.beginPath()
-      ctx.arc(
-        p.x,
-        p.y,
-        DELETE_PROGRESS_RADIUS_PX * unit,
-        -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * fraction,
-      )
-      ctx.stroke()
+    if (count !== this.lastCount) {
+      this.lastCount = count
+      this.countChangedAt = now
     }
+    const elapsed = now - this.countChangedAt
+    const fadeIn = 120
+    const hold = STRING_COUNT_LABEL_MS
+    const fadeOut = STRING_COUNT_LABEL_FADE_MS
+    let alpha = 0
+    if (elapsed < fadeIn) alpha = elapsed / fadeIn
+    else if (elapsed < hold) alpha = 1
+    else if (elapsed < hold + fadeOut) alpha = 1 - (elapsed - hold) / fadeOut
+    if (alpha <= 0) return
+
+    const fontSize = STRING_COUNT_FONT_CSS_PX * unit
+    const label = `${count} string${count === 1 ? '' : 's'}`
+    ctx.save()
+    ctx.font = `italic 500 ${fontSize}px ${FONT_SERIF}`
+    ctx.textBaseline = 'alphabetic'
+    ctx.fillStyle = `rgba(242, 245, 255, ${0.6 * alpha})`
+    ctx.textAlign = 'left'
+    ctx.fillText(label, 14 * unit, 30 * unit)
     ctx.restore()
   }
 }
-
-// Re-exported for callers that still reference the dash metrics.
-export { STRETCH_DASH_GAP_CSS_PX, STRETCH_DASH_LENGTH_CSS_PX, STRETCH_DASH_WIDTH_CSS_PX, NOTE_LABEL_OFFSET_CSS_PX, FONT_BODY, WHITE }

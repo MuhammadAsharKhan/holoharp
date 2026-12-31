@@ -8,22 +8,25 @@ interface EngineHarness {
   engine: StringCreationEngine
   created: StringRecord[]
   deleted: string[]
+  removed: string[]
   plucked: Array<{ stringId: string; noteIndex: number; timestamp: number }>
 }
 
 function makeEngine(width = 390, height = 844): EngineHarness {
   const created: StringRecord[] = []
   const deleted: string[] = []
+  const removed: string[] = []
   const plucked: Array<{ stringId: string; noteIndex: number; timestamp: number }> = []
   const engine = new StringCreationEngine({
     canvasWidth: width,
     canvasHeight: height,
     onStringCreated: (record) => created.push(record),
     onStringDeleted: (id) => deleted.push(id),
+    onStringRemoved: (record) => removed.push(record.id),
     onPluck: (event) =>
       plucked.push({ stringId: event.stringId, noteIndex: event.noteIndex, timestamp: event.timestamp }),
   })
-  return { engine, created, deleted, plucked }
+  return { engine, created, deleted, removed, plucked }
 }
 
 const hand = (id: number, pinch: boolean, p: NormPoint, pinchRatio?: number) => ({
@@ -279,28 +282,30 @@ describe('item 4: create/remove strings with pre-made strings present', () => {
     expect(engine.stringCount).toBe(1)
   })
 
-  it('pinch-and-hold deletes a single string in IDLE (fresh harp session)', () => {
-    const { engine, deleted } = makeEngine()
+  it('grab-dragging a string off the screen removes it, with undo', () => {
+    const { engine, removed } = makeEngine()
     engine.resetToHarp()
     const before = engine.stringCount
-    const target = engine.allStrings[0]!
+    // Pick the longest harp string so the midpoint is far from both ends.
+    const len = (s: StringRecord) => Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y)
+    const target = engine.allStrings.reduce((a, b) => (len(b) > len(a) ? b : a))
     const mx = (target.p1.x + target.p2.x) / 2
     const my = (target.p1.y + target.p2.y) / 2
-    const pinchPoint = { x: mx, y: my }
 
-    // Hold starts; progress is exposed for the ring.
-    engine.update([hand(1, true, pinchPoint)], [], 1000)
-    expect(engine.deleteProgress).not.toBeNull()
-    expect(engine.deleteProgress!.progress).toBe(0)
-
-    // Still holding before the threshold: nothing deleted yet.
-    engine.update([hand(1, true, pinchPoint)], [], 1200)
+    // Pinch on the middle -> move grab, no new string.
+    engine.update([hand(1, true, { x: mx, y: my })], [], 1000)
+    expect(engine.grabView?.mode).toBe('move')
     expect(engine.stringCount).toBe(before)
 
-    // Past 600 ms: the string is gone.
-    engine.update([hand(1, true, pinchPoint)], [], 1700)
+    // Drag the midpoint past the right edge -> string removed.
+    engine.update([hand(1, true, { x: 1.1, y: my })], [], 1100)
     expect(engine.stringCount).toBe(before - 1)
-    expect(deleted).toContain(target.id)
+    expect(removed).toContain(target.id)
+
+    // Undo restores it exactly once.
+    expect(engine.undoRemovedString()).toBe(1)
+    expect(engine.stringCount).toBe(before)
+    expect(engine.undoRemovedString()).toBe(0)
   })
 
   it('clearStrings + undoClear restores every cleared string once', () => {
