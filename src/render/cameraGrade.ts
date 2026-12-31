@@ -1,6 +1,7 @@
 /**
- * Mirrored camera image in full grayscale, darkened by one translucent black
- * rectangle so white strings stand out. No vignette, tint, grain, or gradient.
+ * Mirrored camera image in natural colour, darkened by one translucent black
+ * rectangle so the glowing strings stand out. No grayscale, vignette, tint,
+ * grain, or gradient.
  */
 
 import { CAMERA_DIM_ALPHA } from '../config/feel'
@@ -35,12 +36,12 @@ export function drawCameraFrame(
   // Mirrored display.
   ctx.translate(canvasWidth, 0)
   ctx.scale(-1, 1)
-  ctx.filter = `grayscale(1) brightness(${CAMERA_BRIGHTNESS})`
+  ctx.filter = `brightness(${CAMERA_BRIGHTNESS})`
   ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight)
   ctx.filter = 'none'
   ctx.restore()
 
-  // One translucent black rectangle darkens the whole picture (about 40% left).
+  // One translucent black rectangle dims the picture (about 25% by default).
   ctx.save()
   ctx.fillStyle = `rgba(0, 0, 0, ${CAMERA_DIM_ALPHA})`
   ctx.fillRect(0, 0, canvasWidth, canvasHeight)

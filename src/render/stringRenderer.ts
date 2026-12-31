@@ -20,6 +20,11 @@ import {
   STRETCH_DASH_LENGTH_CSS_PX,
   STRETCH_DASH_WIDTH_CSS_PX,
   STRETCH_LABEL_OFFSET_CSS_PX,
+  STRING_COLOR_CEIL_HZ,
+  STRING_COLOR_FLOOR_HZ,
+  STRING_COLOR_HIGH,
+  STRING_COLOR_LOW,
+  STRING_COLOR_MID,
   STRING_CORE_WIDTH_CSS_PX,
   STRING_ENDPOINT_RADIUS_CSS_PX,
   STRING_OPACITY,
@@ -31,6 +36,36 @@ import {
 const WHITE = '#FFFFFF'
 const GREY_TEXT = '#A6A6A6'
 const FONT_BODY = '"Instrument Sans", "Helvetica Neue", Arial, sans-serif'
+
+function hexToRgb(hex: string): [number, number, number] {
+  const value = parseInt(hex.slice(1), 16)
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+}
+
+function mixHex(a: string, b: string, t: number): string {
+  const ca = hexToRgb(a)
+  const cb = hexToRgb(b)
+  const k = Math.max(0, Math.min(1, t))
+  const r = Math.round(ca[0] + (cb[0] - ca[0]) * k)
+  const g = Math.round(ca[1] + (cb[1] - ca[1]) * k)
+  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * k)
+  return `rgb(${r},${g},${bl})`
+}
+
+/**
+ * String colour by pitch, blended smoothly: low notes lavender-violet,
+ * middle soft blue, high icy cyan. Position is logarithmic in frequency so
+ * the blend tracks pitch, not scale index.
+ */
+export function pitchColor(frequency: number): string {
+  const floorHz = Math.max(1e-9, STRING_COLOR_FLOOR_HZ)
+  const ceilHz = Math.max(floorHz, STRING_COLOR_CEIL_HZ)
+  const logF = Math.log2(Math.max(1e-9, frequency))
+  const t = Math.max(0, Math.min(1, (logF - Math.log2(floorHz)) / (Math.log2(ceilHz) - Math.log2(floorHz))))
+  return t < 0.5
+    ? mixHex(STRING_COLOR_LOW, STRING_COLOR_MID, t * 2)
+    : mixHex(STRING_COLOR_MID, STRING_COLOR_HIGH, (t - 0.5) * 2)
+}
 
 interface PluckEffect {
   readonly started: number
@@ -176,7 +211,7 @@ export class StringRenderer {
       } else {
         ctx.lineTo(p2.x, p2.y)
       }
-      ctx.strokeStyle = WHITE
+      ctx.strokeStyle = pitchColor(s.frequency)
       ctx.globalAlpha = STRING_OPACITY + (1 - STRING_OPACITY) * energy
       ctx.lineWidth = STRING_CORE_WIDTH_CSS_PX * unit
       ctx.lineCap = 'round'

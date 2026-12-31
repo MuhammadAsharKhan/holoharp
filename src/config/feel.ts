@@ -148,8 +148,25 @@ export let HAND_LINE_OPACITY = 0.35
 /** CSS px: radius of the solid white playing-index fingertip dot. */
 export let HAND_INDEX_DOT_RADIUS_CSS_PX = 4
 
-/** 0..1: black overlay over the grayscale camera. 0.6 leaves about 40% brightness. */
-export let CAMERA_DIM_ALPHA = 0.6
+/** 0..1: black overlay over the natural-colour camera. 0.25 keeps a dim room warm. */
+export let CAMERA_DIM_ALPHA = 0.25
+
+// ---- String pitch colours (blended low -> mid -> high by frequency) ----
+
+/** Hz: lowest frequency mapped to the low (lavender-violet) string colour. */
+export let STRING_COLOR_FLOOR_HZ = 130.8127826502993 // C3
+
+/** Hz: highest frequency mapped to the high (icy cyan) string colour. */
+export let STRING_COLOR_CEIL_HZ = 1046.5022612023945 // C6
+
+/** Colour: low-pitch strings (lavender-violet). */
+export const STRING_COLOR_LOW = '#C79BFF'
+
+/** Colour: mid-pitch strings (soft blue). */
+export const STRING_COLOR_MID = '#9DB8FF'
+
+/** Colour: high-pitch strings (icy cyan). */
+export const STRING_COLOR_HIGH = '#7FE7F5'
 
 // ---- Settings sliders ----
 
@@ -607,6 +624,8 @@ for (const [key, get, set] of [
   ['HAND_LINE_OPACITY', () => HAND_LINE_OPACITY, (v: number) => { HAND_LINE_OPACITY = v }],
   ['HAND_INDEX_DOT_RADIUS_CSS_PX', () => HAND_INDEX_DOT_RADIUS_CSS_PX, (v: number) => { HAND_INDEX_DOT_RADIUS_CSS_PX = v }],
   ['CAMERA_DIM_ALPHA', () => CAMERA_DIM_ALPHA, (v: number) => { CAMERA_DIM_ALPHA = v }],
+  ['STRING_COLOR_FLOOR_HZ', () => STRING_COLOR_FLOOR_HZ, (v: number) => { STRING_COLOR_FLOOR_HZ = v }],
+  ['STRING_COLOR_CEIL_HZ', () => STRING_COLOR_CEIL_HZ, (v: number) => { STRING_COLOR_CEIL_HZ = v }],
   ['SETTINGS_PINCH_MIN_ON_RATIO', () => SETTINGS_PINCH_MIN_ON_RATIO, (v: number) => { SETTINGS_PINCH_MIN_ON_RATIO = v }],
   ['SETTINGS_PINCH_MAX_ON_RATIO', () => SETTINGS_PINCH_MAX_ON_RATIO, (v: number) => { SETTINGS_PINCH_MAX_ON_RATIO = v }],
   ['SETTINGS_PINCH_OFF_GAP', () => SETTINGS_PINCH_OFF_GAP, (v: number) => { SETTINGS_PINCH_OFF_GAP = v }],
