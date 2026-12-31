@@ -42,18 +42,18 @@ describe('mapVideoToCanvas', () => {
 
 describe('updatePinchState hysteresis', () => {
   it('turns on at or below pinchOn and holds until pinchOff', () => {
-    expect(updatePinchState(false, normalized, makeLandmarks(0.18)).isPinching).toBe(true);
-    expect(updatePinchState(false, normalized, makeLandmarks(0.181)).isPinching).toBe(false);
-    expect(updatePinchState(true, normalized, makeLandmarks(0.279)).isPinching).toBe(true);
-    expect(updatePinchState(true, normalized, makeLandmarks(0.28)).isPinching).toBe(false);
+    expect(updatePinchState(false, normalized, makeLandmarks(0.3)).isPinching).toBe(true);
+    expect(updatePinchState(false, normalized, makeLandmarks(0.301)).isPinching).toBe(false);
+    expect(updatePinchState(true, normalized, makeLandmarks(0.439)).isPinching).toBe(true);
+    expect(updatePinchState(true, normalized, makeLandmarks(0.44)).isPinching).toBe(false);
   });
 
   it('stays pinching throughout the hysteresis band and exits only at pinchOff', () => {
-    for (const ratio of [0.19, 0.22, 0.25, 0.27, 0.2799]) {
+    for (const ratio of [0.31, 0.34, 0.38, 0.42, 0.4399]) {
       expect(updatePinchState(true, normalized, makeLandmarks(ratio)).isPinching).toBe(true);
     }
-    expect(updatePinchState(true, normalized, makeLandmarks(0.28)).isPinching).toBe(false);
-    expect(updatePinchState(false, normalized, makeLandmarks(0.19)).isPinching).toBe(false);
+    expect(updatePinchState(true, normalized, makeLandmarks(0.44)).isPinching).toBe(false);
+    expect(updatePinchState(false, normalized, makeLandmarks(0.31)).isPinching).toBe(false);
   });
 
   it('uses the midpoint of thumb and index tips as the pinch point', () => {

@@ -253,7 +253,7 @@ export const STRING_COLOR_HIGH = '#7FE7F5'
 export let SETTINGS_PINCH_MIN_ON_RATIO = 0.08
 
 /** Ratio: pinch-on value at the high end of the Settings pinch slider. */
-export let SETTINGS_PINCH_MAX_ON_RATIO = 0.28
+export let SETTINGS_PINCH_MAX_ON_RATIO = 0.4
 
 /** Ratio: pinch-off stays this much above pinch-on. */
 export let SETTINGS_PINCH_OFF_GAP = 0.1
@@ -372,10 +372,10 @@ export let ONE_EURO_BETA = 3.0
 export let ONE_EURO_D_CUTOFF = 1.0
 
 /** Ratio: pinch enters when thumb-index gap / palm size is at or below this value. */
-export let PINCH_ON_RATIO = 0.18
+export let PINCH_ON_RATIO = 0.30
 
 /** Ratio: pinch exits when the ratio is at or above this larger value. */
-export let PINCH_OFF_RATIO = 0.28
+export let PINCH_OFF_RATIO = 0.44
 
 /** Ratio: smallest allowed pinch-on threshold. */
 export let PINCH_ON_MIN_RATIO = 0.01

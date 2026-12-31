@@ -251,8 +251,8 @@ describe('HandTracker filtering and pinch stability', () => {
 
 describe('pinch thresholds and persistence wiring', () => {
   it('uses the configured hysteresis and 60 ms persistence defaults', () => {
-    expect(PINCH_ON_RATIO).toBe(0.18)
-    expect(PINCH_OFF_RATIO).toBe(0.28)
+    expect(PINCH_ON_RATIO).toBe(0.3)
+    expect(PINCH_OFF_RATIO).toBe(0.44)
     expect(PINCH_PERSISTENCE_MS).toBe(60)
     expect(HAND_LOST_GRACE_MS).toBeGreaterThan(60)
   })
